@@ -34,6 +34,7 @@
 		5CA8650D3B7DF616A8B69229 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A24C2270EA7EA30D28C20477 /* SceneDelegate.swift */; };
 		5F3188CBB861D6DF7A1A2DDC /* WidgetActionLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48BC3D75A44C9064DF636C2F /* WidgetActionLog.swift */; };
 		60BB3C8B9335A8DF5C0C752D /* NewNoteWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 486736422F5CB5716CAA674F /* NewNoteWidget.swift */; };
+		9C4E2A7B1D3F5E6A8B0C1D2F /* PinnedNoteWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C4E2A7B1D3F5E6A8B0C1D2E /* PinnedNoteWidget.swift */; };
 		66714DDFC6EB0A9732DE176A /* WidgetBridgePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 830C64B43794EBCBD9091276 /* WidgetBridgePlugin.swift */; };
 		6B30A84670984EC66F0422E2 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 6A7467BA76B7322966D7EA03 /* PrivacyInfo.xcprivacy */; };
 		7933D95CCAF6766300D6F19B /* CalendarWidgetIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B50085E6BF8C0AEEA206C86 /* CalendarWidgetIntents.swift */; };
@@ -104,6 +105,7 @@
 		3A7702CA7CC6312CAD599CD7 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		424F5A2D64394F429AF0ED50 /* KeyboardBackdropPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeyboardBackdropPlugin.swift; sourceTree = "<group>"; };
 		486736422F5CB5716CAA674F /* NewNoteWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NewNoteWidget.swift; sourceTree = "<group>"; };
+		9C4E2A7B1D3F5E6A8B0C1D2E /* PinnedNoteWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PinnedNoteWidget.swift; sourceTree = "<group>"; };
 		48BC3D75A44C9064DF636C2F /* WidgetActionLog.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WidgetActionLog.swift; sourceTree = "<group>"; };
 		4ED02E2781BE90C097D648B8 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/WidgetKit.framework; sourceTree = DEVELOPER_DIR; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
@@ -302,6 +304,7 @@
 				8EAB64B0086A91CBCB3B5802 /* WidgetSnapshot.swift */,
 				3175A5673A3065A7A684CC9D /* WidgetTheme.swift */,
 				486736422F5CB5716CAA674F /* NewNoteWidget.swift */,
+				9C4E2A7B1D3F5E6A8B0C1D2E /* PinnedNoteWidget.swift */,
 				81BE1DA68F6223E14C0761AA /* RecentNotesWidget.swift */,
 				EA702ECFEE20C3DACF6336FB /* TasksWidget.swift */,
 				7B09FFFEE67FC0E73BE167CD /* Info.plist */,
@@ -524,6 +527,7 @@
 				9929F4C805DC04F7A7F2058C /* WidgetSnapshot.swift in Sources */,
 				172569C163FC68A0C0C58F02 /* WidgetTheme.swift in Sources */,
 				60BB3C8B9335A8DF5C0C752D /* NewNoteWidget.swift in Sources */,
+				9C4E2A7B1D3F5E6A8B0C1D2F /* PinnedNoteWidget.swift in Sources */,
 				B516881658A9D3C9AFC1259E /* RecentNotesWidget.swift in Sources */,
 				9F314931CA3D31AAFCF26E15 /* TasksWidget.swift in Sources */,
 				0D482B74B72550D754DC59E4 /* CalendarWidget.swift in Sources */,

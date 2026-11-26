@@ -3,9 +3,9 @@
  * renders (widget-snapshot.ts is the contract) in step with the store.
  *
  * Sources of change are the note index (every rescan and vault mutation
- * replaces `notes`), the shared task cache, the drawer's pins, the active
- * vault, and the theme. Each publish is a WidgetKit reload, so the first
- * change after a quiet spell goes out almost at once and edits that keep
+ * replaces `notes`), the shared task cache, the drawer's pins, the note
+ * pinned to the Pinned Note widget, the active vault, and the theme. Each
+ * publish is a WidgetKit reload, so the first change after a quiet spell goes out almost at once and edits that keep
  * landing (every autosave bumps a note's updatedAt) are coalesced to one
  * publish per interval; backgrounding flushes whatever is pending so the
  * Home Screen is current the moment the user leaves.
@@ -30,11 +30,14 @@ import { subscribeSettings } from '@zennotes/app-core/settings'
 import { toIsoDateLocal } from '@zennotes/shared-domain/tasks'
 import { activeVaultNativeRoot, activeVaultStateKey, isMobileNoteIndexReady } from './mobile-bridge'
 import { getPinnedNotes, subscribePins } from '../ui-mobile/pins'
+import { getWidgetNote, subscribeWidgetNote } from '../ui-mobile/widget-pin'
 import {
   WIDGET_SNAPSHOT_VERSION,
+  notePreview,
   selectWidgetNotes,
   selectWidgetTasks,
   themeFromTokens,
+  type WidgetPinnedNote,
   type WidgetSnapshot,
   type WidgetTheme
 } from './widget-snapshot'
@@ -106,6 +109,39 @@ async function buildCalendar(state: StoreState, now: Date): Promise<WidgetCalend
   }
 }
 
+/** The last preview cut, so a publish that only moved a task or the theme
+ *  does not read the pinned note again. Keyed by vault, path and the note's
+ *  updatedAt, which every save moves. */
+let pinnedCache: { key: string; note: WidgetPinnedNote } | null = null
+
+/** The Pinned Note widget's note (ui-mobile/widget-pin.ts), read from the
+ *  vault; null when none is pinned, the note is gone or sits in Trash or
+ *  Archive, or the read fails (the widget then shows its empty state). */
+async function buildPinnedNote(state: StoreState): Promise<WidgetPinnedNote | null> {
+  const path = getWidgetNote(activeVaultStateKey())
+  if (!path) return null
+  const meta = state.notes.find((n) => n.path === path)
+  if (!meta || meta.folder === 'trash' || meta.folder === 'archive') return null
+  const key = `${state.vault?.root ?? ''}\n${path}\n${meta.updatedAt}`
+  if (pinnedCache?.key === key) return { ...pinnedCache.note, title: meta.title.trim() || 'Untitled' }
+  try {
+    const content = await window.zen.readNote(path)
+    const title = meta.title.trim() || 'Untitled'
+    const note: WidgetPinnedNote = {
+      path,
+      title,
+      folder: meta.folder,
+      updatedAt: meta.updatedAt,
+      preview: notePreview(content.body, title)
+    }
+    pinnedCache = { key, note }
+    return note
+  } catch (err) {
+    console.error('pinned note widget read failed', err)
+    return null
+  }
+}
+
 async function buildSnapshot(state: StoreState, now: Date): Promise<Omit<WidgetSnapshot, 'generatedAt'>> {
   const style = getComputedStyle(document.documentElement)
   const today = getTodayTasks(now)
@@ -118,7 +154,8 @@ async function buildSnapshot(state: StoreState, now: Date): Promise<Omit<WidgetS
     tasks,
     taskCounts: counts,
     tasksReady: tasksSettled,
-    calendar: await buildCalendar(state, now)
+    calendar: await buildCalendar(state, now),
+    pinnedNote: await buildPinnedNote(state)
   }
 }
 
@@ -279,6 +316,13 @@ export function installWidgetPublisher(): () => void {
   const unsubTasks = subscribeTasks(changed)
   const unsubSettings = subscribeSettings(schedule)
   const unsubPins = subscribePins(schedule)
+  // A pin change is the user looking at the widget's content: publish it
+  // now rather than after the usual coalescing interval.
+  const unsubWidgetNote = subscribeWidgetNote(() => {
+    window.clearTimeout(timer)
+    timer = 0
+    publishNow()
+  })
   const appState = CapApp.addListener('appStateChange', ({ isActive }) => {
     if (!isActive) {
       flush()
@@ -294,6 +338,7 @@ export function installWidgetPublisher(): () => void {
   return () => {
     unsubShell(); unsubTasks(); unsubSettings()
     unsubPins()
+    unsubWidgetNote()
     void appState.then((handle) => handle.remove()).catch(() => {})
     window.clearTimeout(timer)
     timer = 0

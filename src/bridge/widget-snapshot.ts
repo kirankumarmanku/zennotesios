@@ -46,6 +46,17 @@ export interface WidgetNote {
   pinned: boolean
 }
 
+/** The note pinned to the Pinned Note widget (ui-mobile/widget-pin.ts),
+ *  with the start of its text as plain lines (notePreview). */
+export interface WidgetPinnedNote {
+  path: string
+  title: string
+  folder: string
+  /** ms since epoch, as NoteMeta reports it. */
+  updatedAt: number
+  preview: string
+}
+
 export interface WidgetTask {
   /** VaultTask id (`${sourcePath}#${taskIndex}`) — the tap link carries it
    *  back so the shell can jump to the exact line. */
@@ -83,6 +94,9 @@ export interface WidgetSnapshot {
   /** The Calendar widget's month marks and week agenda (widget-calendar.ts);
    *  null while it could not be built. */
   calendar: WidgetCalendar | null
+  /** The Pinned Note widget's note; null when none is pinned or the pinned
+   *  note is gone (deleted, renamed, in Trash). */
+  pinnedNote: WidgetPinnedNote | null
 }
 
 /** ZenNotes' default theme (dark-hard), used before the first publish and
@@ -227,4 +241,100 @@ export function selectWidgetTasks(
     })
   )
   return { tasks, counts: { today: today.length, overdue: overdueCount } }
+}
+
+/** A large Pinned Note widget shows about sixteen short lines; this leaves
+ *  room for wrapping without shipping a whole long note into the snapshot. */
+export const WIDGET_PREVIEW_MAX_CHARS = 900
+export const WIDGET_PREVIEW_MAX_LINES = 24
+
+/**
+ * The start of a note's text as the Pinned Note widget shows it: plain
+ * lines, no markdown syntax. Frontmatter goes, a leading heading that only
+ * repeats the title goes, task boxes become ☐ / ☑, list bullets become •,
+ * headings, quotes, emphasis, code fences, images, HTML tags and comments
+ * lose their markup, links and wikilinks keep their text, and blank runs
+ * collapse to one empty line. Cut at a line or a word, never mid-word.
+ */
+export function notePreview(
+  body: string,
+  title = '',
+  maxChars = WIDGET_PREVIEW_MAX_CHARS,
+  maxLines = WIDGET_PREVIEW_MAX_LINES
+): string {
+  let text = body.replace(/\r\n?/g, '\n')
+  // Frontmatter only at the very top, closed by a --- (or ...) line.
+  const front = /^---\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(?:\n|$)/.exec(text)
+  if (front) text = text.slice(front[0].length)
+  text = text.replace(/<!--[\s\S]*?-->/g, '').replace(/%%[\s\S]*?%%/g, '')
+  const wantedTitle = title.trim().toLowerCase()
+  const out: string[] = []
+  let used = 0
+  let sawText = false
+  for (const raw of text.split('\n')) {
+    if (/^\s*(```|~~~)/.test(raw)) continue
+    const block = blockPlain(raw)
+    // Rules and table separator rows carry no text: gone, not a blank line.
+    if (block === null) continue
+    let line = inlinePlain(block)
+      .replace(/(\S)[ \t]{2,}/g, '$1 ')
+      .replace(/\s+$/, '')
+    if (!sawText && /^\s*#{1,6}\s/.test(raw) && line.trim().toLowerCase() === wantedTitle) continue
+    if (line.trim() === '') {
+      if (sawText && out.length > 0 && out[out.length - 1] !== '') out.push('')
+      continue
+    }
+    sawText = true
+    if (out.length >= maxLines) break
+    const room = maxChars - used
+    if (room <= 0) break
+    if (line.length > room) {
+      const cut = line.slice(0, room)
+      const space = cut.lastIndexOf(' ')
+      line = (space > room / 2 ? cut.slice(0, space) : cut).replace(/\s+$/, '') + '…'
+      out.push(line)
+      break
+    }
+    out.push(line)
+    used += line.length + 1
+  }
+  while (out.length > 0 && out[out.length - 1] === '') out.pop()
+  return out.join('\n')
+}
+
+function blockPlain(line: string): string | null {
+  const indent = /^\s*/.exec(line)?.[0] ?? ''
+  const rest = line.slice(indent.length)
+  const depth = Math.min(3, Math.floor(indent.replace(/\t/g, '  ').length / 2))
+  const pad = '  '.repeat(depth)
+  if (/^(?:[-*_]\s*){3,}$/.test(rest)) return null
+  let m: RegExpExecArray | null
+  if ((m = /^[-*+]\s+\[( |x|X|\/|-)\]\s?(.*)$/.exec(rest)) || (m = /^\d+[.)]\s+\[( |x|X|\/|-)\]\s?(.*)$/.exec(rest))) {
+    return `${pad}${m[1] === ' ' || m[1] === '/' ? '☐' : '☑'} ${m[2]}`
+  }
+  if ((m = /^[-*+]\s+(.*)$/.exec(rest))) return `${pad}• ${m[1]}`
+  if ((m = /^(\d+[.)])\s+(.*)$/.exec(rest))) return `${pad}${m[1]} ${m[2]}`
+  if ((m = /^#{1,6}\s+(.*?)\s*#*\s*$/.exec(rest))) return m[1]
+  if ((m = /^(?:>\s?)+(?:\[![^\]]*\][-+]?\s*)?(.*)$/.exec(rest))) return m[1]
+  if (/^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(rest)) return null
+  if (rest.startsWith('|')) {
+    return pad + rest.replace(/^\|\s*|\s*\|\s*$/g, '').split(/\s*\|\s*/).join(' · ')
+  }
+  return pad + rest
+}
+
+function inlinePlain(line: string): string {
+  return line
+    .replace(/!\[\[[^\]]*\]\]/g, '')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[\[([^\]|#]*)(?:#[^\]|]*)?\|([^\]]*)\]\]/g, '$2')
+    .replace(/\[\[([^\]|#]*)(?:#([^\]|]*))?\]\]/g, (_m, page: string, heading?: string) => page || heading || '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/<\/?[A-Za-z][^>]*>/g, '')
+    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2')
+    .replace(/(^|[^*\w])\*(?=\S)([^*]*?\S)\*(?!\*)/g, '$1$2')
+    .replace(/(^|[^_\w])_(?=\S)([^_]*?\S)_(?!\w)/g, '$1$2')
+    .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '$1')
+    .replace(/==(?=\S)([\s\S]*?\S)==/g, '$1')
+    .replace(/`([^`]*)`/g, '$1')
 }

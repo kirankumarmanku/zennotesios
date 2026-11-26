@@ -27,6 +27,20 @@ struct WidgetNote: Decodable, Identifiable {
     var updatedDate: Date { Date(timeIntervalSince1970: updatedAt / 1000) }
 }
 
+/// The one note pinned to the Pinned Note widget (the note sheet's "Pin to
+/// widget"), with a plain-text preview of its body the app cut for it
+/// (src/bridge/widget-snapshot.ts, notePreview).
+struct WidgetPinnedNote: Decodable {
+    let path: String
+    let title: String
+    let folder: String?
+    /// ms since epoch.
+    let updatedAt: Double
+    let preview: String
+
+    var updatedDate: Date { Date(timeIntervalSince1970: updatedAt / 1000) }
+}
+
 struct WidgetTask: Decodable, Identifiable {
     let id: String
     let path: String
@@ -57,6 +71,9 @@ struct WidgetSnapshot: Decodable {
     /// The Calendar widget's block (src/bridge/widget-calendar.ts), nil from
     /// a shell that predates it.
     let calendar: WidgetCalendarData?
+    /// The Pinned Note widget's note; nil when none is pinned, the pinned
+    /// note is gone, or the shell predates the widget.
+    let pinnedNote: WidgetPinnedNote?
 
     var generatedDate: Date { Date(timeIntervalSince1970: generatedAt / 1000) }
     var todayCount: Int { taskCounts?.today ?? tasks.count }
@@ -179,7 +196,12 @@ enum WidgetSnapshotStore {
             ],
             taskCounts: WidgetTaskCounts(today: 6, overdue: 1),
             tasksReady: true,
-            calendar: sampleCalendar(now: now)
+            calendar: sampleCalendar(now: now),
+            pinnedNote: WidgetPinnedNote(
+                path: "inbox/Reading list.md", title: "Reading list", folder: "inbox",
+                updatedAt: ms - 25 * minute,
+                preview: "☐ The Pragmatic Programmer\n☑ Designing Data-Intensive Applications\n☐ A Philosophy of Software Design\n\nBorrow Staff Engineer from the library."
+            )
         )
     }
 

@@ -66,7 +66,8 @@ import {
 } from './settings-sections'
 import { isSwipeRowGestureActive } from './SwipeRow'
 import { installNoteRowGestures, NOTE_ROW_SELECTOR } from './note-row-gestures'
-import { NoteActionSheet } from './note-actions'
+import { NoteActionSheet, pinNoteToWidget } from './note-actions'
+import { loadWidgetPin, useWidgetNote } from './widget-pin'
 import { installEditorKeyboardScroll } from './editor-keyboard-scroll'
 import { isLinkTap, linkTargetAt, type TouchPoint } from './link-tap'
 import { sidebarCommandsSlot } from './sidebar-commands-slot'
@@ -140,7 +141,8 @@ const ICONS = {
   trash: 'M3 6h18M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6M10 11v6M14 11v6',
   settings:
     'M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33h0a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51h0a1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v0a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z',
-  textSearch: 'M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0zM8 9h5M8 12h3'
+  textSearch: 'M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0zM8 9h5M8 12h3',
+  widget: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'
 }
 
 interface SheetRow {
@@ -152,7 +154,7 @@ interface SheetRow {
 
 const RESTORE_ICON = 'M3 9l4-4m-4 4l4 4M3 9h13a5 5 0 015 5v0a5 5 0 01-5 5H9'
 
-function noteRowsFor(folder: string | null, favorite: boolean): SheetRow[] {
+function noteRowsFor(folder: string | null, favorite: boolean, onWidget: boolean): SheetRow[] {
   const base: SheetRow[] = [
     { id: 'nav.outline', label: 'Outline', icon: ICONS.outline },
     { id: 'note.rename', label: 'Rename', icon: ICONS.rename },
@@ -167,6 +169,15 @@ function noteRowsFor(folder: string | null, favorite: boolean): SheetRow[] {
       id: 'note.favorite',
       label: favorite ? 'Remove from Favorites' : 'Add to Favorites',
       icon: ICONS.star
+    })
+  }
+  // The Pinned Note widget (widget-pin.ts) shows live notes only, so the row
+  // hides in Archive and Trash unless this note is the one on the widget.
+  if ((folder !== 'trash' && folder !== 'archive') || onWidget) {
+    base.push({
+      id: 'zn.widget-pin',
+      label: onWidget ? 'Remove from widget' : 'Pin to widget',
+      icon: ICONS.widget
     })
   }
   if (folder === 'archive') {
@@ -205,6 +216,7 @@ function ActionSheet({ onClose }: { onClose: () => void }): React.JSX.Element {
   const { selectedPath, workspaceMode } = shell
   const hasNote = !!shell.selectedNote
   const noteFolder = shell.selectedNote?.folder ?? null
+  const widgetNote = useWidgetNote(activeVaultStateKey())
   const { calendarAvailable } = useSettingsSnapshot()
   const database = getBrowseSnapshot().databases.find(row => row.path === selectedPath)
   const dbFormDir = database?.directory ?? null
@@ -238,6 +250,10 @@ function ActionSheet({ onClose }: { onClose: () => void }): React.JSX.Element {
         return
       }
       if (!host.isCurrent()) return
+      if (id === 'zn.widget-pin') {
+        if (selectedPath) pinNoteToWidget(selectedPath)
+        return
+      }
       if (id === 'note.trash') {
         if (selectedPath) void requestTrashNote(host, selectedPath).catch(reportActionError)
         return
@@ -291,7 +307,11 @@ function ActionSheet({ onClose }: { onClose: () => void }): React.JSX.Element {
           )}
           {hasNote && (
             <div className="zn-mobile-sheet-group">
-              {noteRowsFor(noteFolder, !!selectedPath && shell.favorites.includes(selectedPath)).map((row) => (
+              {noteRowsFor(
+                noteFolder,
+                !!selectedPath && shell.favorites.includes(selectedPath),
+                !!selectedPath && widgetNote === selectedPath
+              ).map((row) => (
                 <button
                   key={row.id}
                   type="button"
@@ -3273,6 +3293,7 @@ export function mountMobileShell(): void {
   // Pin state loads async from native Preferences; the drawer re-renders via
   // the pins subscription when it lands.
   void loadPins()
+  void loadWidgetPin()
   const host = document.createElement('div')
   host.id = 'zn-mobile-shell'
   document.body.appendChild(host)

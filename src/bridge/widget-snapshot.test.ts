@@ -5,6 +5,7 @@ import {
   FALLBACK_WIDGET_THEME,
   channelsToHex,
   filterLiveTasks,
+  notePreview,
   selectWidgetNotes,
   selectWidgetTasks,
   themeFromTokens
@@ -144,4 +145,54 @@ test('tasks from deleted or trashed notes are dropped', () => {
     filterLiveTasks(tasks, notes).map((t) => t.id),
     ['k']
   )
+})
+
+test('notePreview drops frontmatter and a heading that repeats the title', () => {
+  const body = '---\ntags: [a]\ncreated: 2026-11-26\n---\n# Reading list\n\nBooks to get through.\n'
+  assert.equal(notePreview(body, 'Reading list'), 'Books to get through.')
+})
+
+test('notePreview keeps a first heading that is not the title', () => {
+  assert.equal(notePreview('## This week\nShip it', 'Plan'), 'This week\nShip it')
+})
+
+test('notePreview turns tasks and bullets into plain marks', () => {
+  const body = '- [ ] Call the dentist\n- [x] Book flights\n* milk\n  - eggs\n1. first\n2) [ ] numbered task'
+  assert.equal(
+    notePreview(body),
+    '☐ Call the dentist\n☑ Book flights\n• milk\n  • eggs\n1. first\n☐ numbered task'
+  )
+})
+
+test('notePreview strips inline markup but keeps the words', () => {
+  const body = 'See **bold**, *it*, _under_, ~~gone~~, ==mark==, `code`, [site](https://x.y), [[Other note]], [[Page|alias]], [[Page#Part]] ![img](a.png) ![[pic.png]] <b>tag</b>'
+  assert.equal(notePreview(body), 'See bold, it, under, gone, mark, code, site, Other note, alias, Page tag')
+})
+
+test('notePreview keeps snake_case and lone asterisks', () => {
+  assert.equal(notePreview('rate_limit_ms is 5 * 3'), 'rate_limit_ms is 5 * 3')
+})
+
+test('notePreview flattens quotes, callouts, tables and code fences', () => {
+  assert.equal(notePreview('a\n* * *\nb'), 'a\nb')
+  const body = '> [!note] Remember\n> the keys\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nlet x = 1\n```\n---\nEnd'
+  assert.equal(notePreview(body), 'Remember\nthe keys\n\na · b\n1 · 2\n\nlet x = 1\nEnd')
+})
+
+test('notePreview collapses blank runs and drops comments', () => {
+  assert.equal(notePreview('\n\nOne\n\n\n\nTwo <!-- hidden -->\n%%private%%\n\n'), 'One\n\nTwo')
+})
+
+test('notePreview cuts at a word with an ellipsis and caps lines', () => {
+  const long = 'word '.repeat(100).trim()
+  const out = notePreview(long, '', 23)
+  assert.equal(out, 'word word word word…')
+  const many = Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n')
+  assert.equal(notePreview(many, '', 10_000, 3), 'line 0\nline 1\nline 2')
+})
+
+test('notePreview of an empty or title-only note is empty', () => {
+  assert.equal(notePreview(''), '')
+  assert.equal(notePreview('# Groceries\n', 'Groceries'), '')
+  assert.equal(notePreview('---\na: 1\n---\n'), '')
 })

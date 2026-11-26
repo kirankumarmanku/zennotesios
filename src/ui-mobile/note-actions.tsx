@@ -7,9 +7,9 @@
  * inside the drawer; it moved here so the app-core lists could share it, and
  * the drawer's swipe actions go through the same helpers.
  *
- * Kinds: 'note' mirrors the ••• sheet (Pin, Favorite, Rename, Move to…,
- * Copy wikilink, Archive, Delete); 'archived' is Restore / Delete; 'trashed'
- * is Restore / Delete permanently — the sets app-core's own views expose on
+ * Kinds: 'note' mirrors the ••• sheet (Pin, Pin to widget, Favorite,
+ * Rename, Move to…, Copy wikilink, Archive, Delete); 'archived' is Restore /
+ * Delete; 'trashed' is Restore / Delete permanently — the sets app-core's own views expose on
  * desktop. Pin is this phone's own list order; Favorite is the vault's list
  * (vault.json), the one Home and the desktop sidebar show, which a phone can
  * otherwise only reach through the ••• sheet's palette command (#810).
@@ -26,6 +26,7 @@ import { requestRenameNote, requestMoveNote, requestArchiveNote, requestTrashNot
 import { captureMobileWorkspace, reportActionError } from './workspace-context'
 import { activeVaultStateKey } from '../bridge/mobile-bridge'
 import { getPinnedNotes, toggleNotePin, usePins } from './pins'
+import { toggleWidgetNote, useWidgetNote } from './widget-pin'
 
 export type NoteRowKind = 'note' | 'archived' | 'trashed'
 
@@ -96,6 +97,13 @@ export function pinNote(path: string): void {
   )
 }
 
+/** Put the note on the Pinned Note widget, or take it off if it is there. */
+export function pinNoteToWidget(path: string): void {
+  const key = activeVaultStateKey()
+  if (!key) return
+  toggleWidgetNote(key, path)
+}
+
 export function isNoteFavorite(path: string): boolean {
   return s().favorites.includes(path)
 }
@@ -132,6 +140,7 @@ export function deleteNoteForever(path: string, _title: string, host = captureMo
 
 const D = {
   pin: 'M12 17v5M9 3h6l-1 7 3 2v3H7v-3l3-2-1-7z',
+  widget: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
   star: 'M12 3l2.7 6.2 6.8.6-5.1 4.5 1.5 6.7L12 17.5 6.1 21l1.5-6.7L2.5 9.8l6.8-.6z',
   rename: 'M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z',
   move: 'M5 8V6a2 2 0 012-2h3l2 2h7a2 2 0 012 2v10a2 2 0 01-2 2H7a2 2 0 01-2-2v-4M2 13h9m0 0l-3-3m3 3l-3 3',
@@ -167,7 +176,8 @@ interface SheetRow {
 function rowsFor(
   target: NoteMenuTarget & { host: NoteActionHost },
   pinned: boolean,
-  favorite: boolean
+  favorite: boolean,
+  onWidget: boolean
 ): SheetRow[] {
   const { path, title, kind, host } = target
   if (kind === 'archived') {
@@ -190,6 +200,11 @@ function rowsFor(
   return [
     { label: pinned ? 'Unpin' : 'Pin', icon: D.pin, run: () => { if (host.isCurrent()) pinNote(path) } },
     {
+      label: onWidget ? 'Remove from widget' : 'Pin to widget',
+      icon: D.widget,
+      run: () => { if (host.isCurrent()) pinNoteToWidget(path) }
+    },
+    {
       label: favorite ? 'Remove from Favorites' : 'Add to Favorites',
       icon: D.star,
       run: () => favoriteNote(path, host)
@@ -206,9 +221,15 @@ function rowsFor(
 export function NoteActionSheet(): React.JSX.Element | null {
   const target = useNoteMenu()
   const pins = usePins(activeVaultStateKey())
+  const widgetNote = useWidgetNote(activeVaultStateKey())
   const favorites = useShellSnapshot().favorites
   if (!target) return null
-  const rows = rowsFor(target, pins.notes.includes(target.path), favorites.includes(target.path))
+  const rows = rowsFor(
+    target,
+    pins.notes.includes(target.path),
+    favorites.includes(target.path),
+    widgetNote === target.path
+  )
   return (
     <>
       <div className="zn-mobile-sheet-backdrop" onClick={closeNoteMenu} role="presentation" />
