@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// (ShareInboxPlugin.swift). Share extensions cannot open their host app, so
 /// deferred import is the standard pattern.
 final class ShareViewController: UIViewController {
-    private let appGroupId = "group.md.zennotes"
+    private let appGroupId = "group.com.kirankumarmanku.ZotlyiOS"
     private let pendingKey = "captures"
 
     override func viewDidLoad() {

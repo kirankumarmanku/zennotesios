@@ -12,7 +12,7 @@ public class ShareInboxPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "drain", returnType: CAPPluginReturnPromise)
     ]
 
-    private let appGroupId = "group.md.zennotes"
+    private let appGroupId = "group.com.kirankumarmanku.ZotlyiOS"
     private let pendingKey = "captures"
 
     @objc func drain(_ call: CAPPluginCall) {

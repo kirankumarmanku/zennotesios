@@ -20,7 +20,7 @@ public class WidgetBridgePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "readActions", returnType: CAPPluginReturnPromise)
     ]
 
-    private let appGroupId = "group.md.zennotes"
+    private let appGroupId = "group.com.kirankumarmanku.ZotlyiOS"
     /// Mirrored by WidgetSnapshotStore.relativePath in the extension.
     private let snapshotPath = "widgets/snapshot.json"
 

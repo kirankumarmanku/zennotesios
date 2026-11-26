@@ -15,7 +15,7 @@ import Foundation
 /// (WidgetBridgePlugin reads and prunes); NSFileCoordinator keeps the two
 /// processes from writing over each other.
 enum WidgetActionLog {
-    static let appGroupId = "group.md.zennotes"
+    static let appGroupId = "group.com.kirankumarmanku.ZotlyiOS"
     static let relativePath = "widgets/actions.json"
     /// A tap the app never got to must not grow the log forever.
     private static let maxActions = 200

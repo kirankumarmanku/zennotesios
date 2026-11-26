@@ -110,7 +110,7 @@ struct WidgetCalendarData: Decodable {
 }
 
 enum WidgetSnapshotStore {
-    static let appGroupId = "group.md.zennotes"
+    static let appGroupId = "group.com.kirankumarmanku.ZotlyiOS"
     /// Mirrored by WidgetBridgePlugin.snapshotPath in the app.
     static let relativePath = "widgets/snapshot.json"
 
