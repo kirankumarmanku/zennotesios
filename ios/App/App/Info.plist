@@ -95,6 +95,10 @@
 			<string>Any</string>
 		</dict>
 	</dict>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>ZenNotes reads the calendars you choose for each vault to show your meetings and start notes on them. It never adds, changes or deletes an event.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>ZenNotes reads the calendars you choose for each vault to show your meetings and start notes on them. It never adds, changes or deletes an event.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>ZenNotes uses the camera only when you choose Take Photo or Video to attach to a note.</string>
 	<key>NSMicrophoneUsageDescription</key>

@@ -35,6 +35,7 @@ import { deviceNoun, isPhoneDevice } from '../viewport'
 import { leaveApp, returnToApp } from './background-sync'
 import { isNotFoundError, putFile } from './native-fs'
 import { TYPOGRAPHY_FONT_FAMILIES } from './typography-fonts'
+import { deviceCalendars } from './device-calendars'
 
 /**
  * The shipped version, read from the native bundle at boot
@@ -229,12 +230,14 @@ const secrets: SecretStorage = {
   keys: () => SecureStorage.keys()
 }
 
-/** Everything but `vaults`, which mobile-bridge.ts adds with the tiers. */
+/** Everything but `vaults`, which mobile-bridge.ts adds with the tiers.
+ *  `deviceCalendars` is the phone's own calendars, read-only (EventKit). */
 export const iphoneHost: Omit<PortableHost, 'vaults'> = {
   shell,
   lifecycle,
   http,
   storage,
   preferences,
-  secrets
+  secrets,
+  deviceCalendars
 }
