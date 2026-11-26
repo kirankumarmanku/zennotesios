@@ -31,7 +31,7 @@ import type {
 import { localNetworkConnectionHint } from '@zennotes/portable-vault/remote-client'
 import { randomUUID } from '@zennotes/portable-vault/uuid'
 import { waitAtBoot } from '../boot-wait'
-import { isPhoneDevice } from '../viewport'
+import { deviceNoun, isPhoneDevice } from '../viewport'
 import { leaveApp, returnToApp } from './background-sync'
 import { isNotFoundError, putFile } from './native-fs'
 import { TYPOGRAPHY_FONT_FAMILIES } from './typography-fonts'
@@ -85,6 +85,11 @@ const shell: HostShell = {
   listSystemFonts: async () => [...TYPOGRAPHY_FONT_FAMILIES],
   updatesMessage: 'Updates are delivered through the App Store.',
   unavailableWhere: 'on iPhone',
+  // S3 sync's words ("this iPhone's secure storage") and the "(this iPhone)"
+  // name Keep both gives a conflicted note.
+  get deviceWord() {
+    return deviceNoun()
+  },
   // Drawings are view-only on phones (spec 06 defers touch drawing). Gated
   // on the DEVICE, not the layout: an iPad in Split View keeps editable
   // drawings, and a read-time injection must not depend on a classification

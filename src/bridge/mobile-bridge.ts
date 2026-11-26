@@ -51,6 +51,7 @@ import type { BackgroundSyncHost } from './background-sync'
 import { openAssetExternally } from './open-asset'
 import { iphoneHost, loadNativeAppVersion } from './host'
 import { deviceNoun, isPhoneViewport } from '../viewport'
+import { icloudSyncReason } from './icloud-sync-reason'
 
 export { currentVaultFolderName, isMobileNoteIndexReady, loadNativeAppVersion }
 
@@ -509,6 +510,10 @@ const vaults: HostVaults = {
     }
   },
   describeRoot: (vault) => friendlyVaultRoot(vault as { name: string; fs: NativeFs }),
+  // S3 sync refuses a vault iCloud Drive already syncs: two syncs on one
+  // folder would each read the other's writes as edits. On-device vaults and
+  // Files-app folders elsewhere can sync with S3.
+  syncsElsewhere: async (vault) => icloudSyncReason(vault.fs, deviceNoun()),
   // A vault attachment, unlike an arbitrary OS path, is a file this app owns,
   // so the phone can genuinely open it (share sheet / Quick Look) instead of
   // answering 'desktop-only' the way the web bridge must.
