@@ -1135,6 +1135,7 @@
    action / pin layers are appended into the frame and slide like
    .zn-swipe-actions / .zn-swipe-pin. */
 .zn-mobile [data-quick-row],
+.zn-mobile [data-meeting-row],
 .zn-mobile [data-tag-row],
 .zn-mobile [data-archive-row],
 .zn-mobile [data-trash-row],
@@ -1912,6 +1913,11 @@
 .zn-mobile.zn-phone [data-quick-row] > div[class*='h-8'][class*='w-8'],
 .zn-mobile.zn-phone [data-quick-row] > div[class*='self-center'],
 .zn-mobile.zn-phone [data-quick-row] div[class*='truncate'][class*='text-ink-500'] {
+  display: none;
+}
+
+/* Meeting rows: the per-row "Open" button goes too (tapping the row opens). */
+.zn-mobile.zn-phone [data-meeting-row] > div[class*='self-center'] {
   display: none;
 }
 

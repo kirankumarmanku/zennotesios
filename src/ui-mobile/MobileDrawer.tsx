@@ -1279,6 +1279,11 @@ function MobileDrawerBody(props: {
                 <Icon d={D.quick} />
                 Quick Notes
               </button>
+              {/* Every meeting note, the latest meeting first (core's MeetingsView). */}
+              <button type="button" onClick={() => go(() => openAppPage('meetings'))}>
+                <Icon d={D.calendar} />
+                Meetings
+              </button>
               {dailyDir && (
                 <button type="button" onClick={() => setPath(dailyDir)}>
                   <Icon d={D.calendar} />

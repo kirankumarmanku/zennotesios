@@ -167,6 +167,15 @@ const KINDS: RowKind[] = [
     pinnable: true
   },
   {
+    selector: '[data-meeting-row]',
+    kind: 'note',
+    path: (row) => row.dataset.meetingRow ?? null,
+    frame: self,
+    content: ownChildren,
+    actions: NOTE_ACTIONS,
+    pinnable: true
+  },
+  {
     selector: '[data-tag-row]',
     kind: 'note',
     path: (row) => row.dataset.tagRow ?? null,
