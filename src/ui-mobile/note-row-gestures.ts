@@ -125,7 +125,8 @@ const ownChildren = (frame: HTMLElement): HTMLElement[] =>
   )
 
 /**
- * HomeView renders its Recent list as `ul > li > button[data-home-item]`
+ * HomeView renders its Recent list (and its Today and Meetings rows) as
+ * `ul > li > button[data-home-item]`
  * (one button per li; task rows put two buttons in their li) in the same
  * order as its `recent` memo: every non-trash, non-archive note by updatedAt
  * descending. Cores from 2.53 stamp `data-home-note-path` on every note row
@@ -137,6 +138,10 @@ function homeRecentPath(row: HTMLElement): string | null {
   if (stamped) return stamped
   // A favorite row without a note path is a folder: not a note row at all.
   if (row.dataset.homeFavorite !== undefined) return null
+  // Home's day rows (today's note, a meeting) stamp their note's path once
+  // the note exists; until then they are no note at all, so never guess one
+  // by position (core 2.93.0-core.h4d10323ecda30a7f on).
+  if (row.dataset.homeKind !== undefined) return null
   const li = row.parentElement
   // Count the li's own children only: while a row is engaged the action /
   // pin layers are appended into this very li, and counting them made an

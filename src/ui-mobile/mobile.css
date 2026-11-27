@@ -1992,12 +1992,31 @@
   display: none;
 }
 
-/* Home shows Recent and Favorites only: the Today task list lives in the
-   Tasks view (drawer → Tasks), no need to repeat it here. Cores before 2.53
-   stamp no data-home-section, and there every section after Recent is Today. */
-.zn-mobile.zn-phone [data-home-nav] section[data-home-section='today'],
-.zn-mobile.zn-phone [data-home-nav] section.mb-9 ~ section:not([data-home-section]) {
-  display: none;
+/* Home opens on the day, as the older Zotly app did: today's note, the
+   tasks due today or overdue, and today's meetings come first, then Recent
+   and Favorites (core 2.93.0-core.h4d10323ecda30a7f on). */
+
+/* A tick is a thumb's target, not a 16px box. */
+.zn-mobile.zn-phone [data-home-section='tasks'] li > button:first-child {
+  position: relative;
+  width: 1.375rem;
+  height: 1.375rem;
+}
+
+.zn-mobile.zn-phone [data-home-section='tasks'] li > button:first-child::before {
+  content: '';
+  position: absolute;
+  inset: -0.75rem;
+}
+
+.zn-mobile.zn-phone [data-home-section='tasks'] li,
+.zn-mobile.zn-phone [data-home-section='meetings'] li > button {
+  min-height: 44px;
+}
+
+/* No hover on a phone: a meeting without a note says "+ Note" quietly. */
+.zn-mobile.zn-phone [data-home-kind='meeting'] > span:last-child {
+  opacity: 0.6;
 }
 
 /* Folder favorites open the desktop sidebar tree, which phones replace with
