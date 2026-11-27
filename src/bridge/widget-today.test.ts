@@ -125,30 +125,37 @@ test('stampTaskCreation seeds from the note, then remembers first sightings', ()
   assert.deepEqual(fifth.created, [new Date(2026, 10, 20).getTime()])
 })
 
-test('orderTodayTasks puts today first, then newest created', () => {
+test('orderTodayTasks: today and overdue, then later due dates, then undated', () => {
   const rows = [
     { id: 'old', due: null, createdAt: 1 },
     { id: 'today-old', due: '2026-11-27', createdAt: 2 },
     { id: 'overdue-new', due: '2026-11-20', createdAt: 50 },
     { id: 'today-new', due: '2026-11-27', createdAt: 9 },
-    { id: 'future-mid', due: '2026-12-10', createdAt: 20 },
+    { id: 'future-late', due: '2026-12-10', createdAt: 20 },
+    { id: 'future-soon', due: '2026-11-29', createdAt: 3 },
     { id: 'newest', due: null, createdAt: 99 }
   ]
   assert.deepEqual(
     orderTodayTasks(rows, '2026-11-27').map((r) => r.id),
-    ['today-new', 'today-old', 'newest', 'overdue-new', 'future-mid', 'old']
+    ['overdue-new', 'today-new', 'today-old', 'future-soon', 'future-late', 'newest', 'old']
   )
 })
 
-test('capTodayTasks keeps today and tomorrow past the cap', () => {
+test('capTodayTasks keeps everything due by tomorrow past the cap', () => {
   const rows = [
     ...Array.from({ length: 5 }, (_, i) => ({ id: `n${i}`, due: null, createdAt: 100 + i })),
+    { id: 'later', due: '2026-12-01', createdAt: 5 },
     { id: 'tomorrow', due: '2026-11-28', createdAt: 1 },
-    { id: 'today', due: '2026-11-27', createdAt: 0 }
+    { id: 'today', due: '2026-11-27', createdAt: 0 },
+    { id: 'late', due: '2026-11-25', createdAt: 0 }
   ]
   assert.deepEqual(
-    capTodayTasks(rows, '2026-11-27', '2026-11-28', 3).map((r) => r.id),
-    ['today', 'n4', 'tomorrow']
+    capTodayTasks(rows, '2026-11-27', '2026-11-28', 4).map((r) => r.id),
+    ['today', 'late', 'tomorrow', 'later']
+  )
+  assert.deepEqual(
+    capTodayTasks(rows, '2026-11-27', '2026-11-28', 2).map((r) => r.id),
+    ['today', 'late', 'tomorrow']
   )
 })
 

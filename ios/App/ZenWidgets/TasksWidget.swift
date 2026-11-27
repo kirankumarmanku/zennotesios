@@ -2,8 +2,8 @@ import SwiftUI
 import WidgetKit
 
 /// The Today widget, after the older Zotly app's: every open task from every
-/// vault on the phone (src/bridge/widget-today.ts builds the list), tasks
-/// due today first and then the newest first by when they were written,
+/// vault on the phone (src/bridge/widget-today.ts builds the list): due
+/// today and overdue first, then due later soonest first, then undated newest first,
 /// and below them the day's calendar events. A circle ticks a task (iOS 17;
 /// the tap is logged and the app writes it, WidgetActionLog), a row opens
 /// the task's line in its note, switching vault when it is in another, and
@@ -70,10 +70,17 @@ struct TasksWidget: Widget {
 /// The app's order (widget-today.ts orderTodayTasks), applied again at
 /// render time because an entry past midnight has a different "today".
 enum TodayOrder {
+    /// Due today (and overdue), then due later soonest first, then undated;
+    /// newest created first within a group.
     static func ordered(_ tasks: [WidgetTodayTask], today: String) -> [WidgetTodayTask] {
-        tasks.enumerated().sorted { a, b in
-            let at = a.element.due == today, bt = b.element.due == today
-            if at != bt { return at }
+        func group(_ t: WidgetTodayTask) -> Int {
+            guard let due = t.due else { return 2 }
+            return due <= today ? 0 : 1
+        }
+        return tasks.enumerated().sorted { a, b in
+            let ga = group(a.element), gb = group(b.element)
+            if ga != gb { return ga < gb }
+            if ga == 1, let da = a.element.due, let db = b.element.due, da != db { return da < db }
             if a.element.createdAt != b.element.createdAt { return a.element.createdAt > b.element.createdAt }
             return a.offset < b.offset
         }.map(\.element)

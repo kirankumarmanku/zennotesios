@@ -4,8 +4,9 @@
  * phone, then the day's calendar events, as the older Zotly app's Today
  * widget showed them.
  *
- * Order, as Kiran asked for it: tasks due today first, then every other
- * open task newest first by when it was created. The widget sorts again at
+ * Order, as Kiran asked for it: tasks due today (and overdue) first, then
+ * tasks due later, soonest first, then undated tasks newest first by when
+ * they were created. The widget sorts again at
  * render time (a timeline entry at midnight moves tomorrow's tasks up
  * without the app running), so each row carries its due day and creation
  * time rather than only a position.
@@ -296,18 +297,24 @@ export function stampTaskCreation(
 // Order and size
 // ---------------------------------------------------------------------------
 
-/** Due today first, then newest created first; stable for ties. The Swift
- *  side applies the same rule at render time (TasksWidget.swift). */
+/**
+ * Kiran's order: tasks due today (with overdue ones, which keep their red
+ * label), then tasks due on a later day, soonest first, then tasks with no
+ * due date. Within today's group and the undated group, newest created
+ * first; ties keep their order. The Swift side applies the same rule at
+ * render time (TasksWidget.swift), since "today" moves at midnight.
+ */
 export function orderTodayTasks<T extends { due: string | null; createdAt: number }>(
   tasks: readonly T[],
   todayIso: string
 ): T[] {
+  const group = (t: T): number => (t.due === null ? 2 : t.due <= todayIso ? 0 : 1)
   return tasks
     .map((task, index) => ({ task, index }))
     .sort((a, b) => {
-      const ra = a.task.due === todayIso ? 0 : 1
-      const rb = b.task.due === todayIso ? 0 : 1
-      if (ra !== rb) return ra - rb
+      const ga = group(a.task), gb = group(b.task)
+      if (ga !== gb) return ga - gb
+      if (ga === 1 && a.task.due !== b.task.due) return a.task.due! < b.task.due! ? -1 : 1
       if (a.task.createdAt !== b.task.createdAt) return b.task.createdAt - a.task.createdAt
       return a.index - b.index
     })
@@ -315,8 +322,8 @@ export function orderTodayTasks<T extends { due: string | null; createdAt: numbe
 }
 
 /** The rows the snapshot carries: in order, cut to `max`, but never cutting
- *  a task due today or tomorrow (tomorrow's move to the top at midnight,
- *  when the app may not run to publish again). */
+ *  a task due by tomorrow (tomorrow's move to the top at midnight, when the
+ *  app may not run to publish again). */
 export function capTodayTasks<T extends { due: string | null; createdAt: number }>(
   tasks: readonly T[],
   todayIso: string,
@@ -324,7 +331,7 @@ export function capTodayTasks<T extends { due: string | null; createdAt: number 
   max = WIDGET_TODAY_MAX_TASKS
 ): T[] {
   const ordered = orderTodayTasks(tasks, todayIso)
-  const soon = (t: T): boolean => t.due === todayIso || t.due === tomorrowIso
+  const soon = (t: T): boolean => t.due !== null && t.due <= tomorrowIso
   const keep = new Set<T>(ordered.filter(soon))
   for (const t of ordered) {
     if (keep.size >= Math.max(max, ordered.filter(soon).length)) break
