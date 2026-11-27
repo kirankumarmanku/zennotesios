@@ -1,12 +1,13 @@
 name: TestFlight
 
 # Adapted from ZotlyApp's TestFlight workflow: same App Store Connect app, team, certificate,
-# profiles and secret names. Runs on every push to zotly/s3-sync, and by hand from
+# profiles and secret names. Runs on every push to zotly/s3-sync or main, and by hand from
 # Actions > TestFlight > Run workflow. Every run uploads a build.
 on:
   push:
     branches:
       - zotly/s3-sync
+      - main
   workflow_dispatch:
 
 # One upload at a time. A run already uploading is never cancelled (a half-finished upload
