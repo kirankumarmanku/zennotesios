@@ -1,11 +1,17 @@
 name: TestFlight
 
 # Adapted from ZotlyApp's TestFlight workflow: same App Store Connect app, team, certificate,
-# profiles and secret names. Run by hand only (Actions > TestFlight > Run workflow): a hosted
-# macOS runner is billed at ten times the normal rate, and every run uploads a build.
+# profiles and secret names. Runs on every push to zotly/s3-sync, and by hand from
+# Actions > TestFlight > Run workflow. Every run uploads a build.
 on:
+  push:
+    branches:
+      - zotly/s3-sync
   workflow_dispatch:
 
+# One upload at a time. A run already uploading is never cancelled (a half-finished upload
+# can leave a stuck build in App Store Connect); while it runs, a newer push replaces any run
+# still waiting, so back-to-back pushes build only the latest commit.
 concurrency:
   group: testflight
   cancel-in-progress: false
