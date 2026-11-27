@@ -1,38 +1,56 @@
 import SwiftUI
 import WidgetKit
 
-/// The Home dashboard's Today bucket: due today, overdue, and undated open
-/// tasks, in the Tasks view's order. A row jumps to the task's line in its
-/// note; the header (and any empty space) opens the Tasks view.
+/// The Today widget, after the older Zotly app's: every open task from every
+/// vault on the phone (src/bridge/widget-today.ts builds the list), tasks
+/// due today first and then the newest first by when they were written,
+/// and below them the day's calendar events. A circle ticks a task (iOS 17;
+/// the tap is logged and the app writes it, WidgetActionLog), a row opens
+/// the task's line in its note, switching vault when it is in another, and
+/// the + adds a task for today. Kept under its first kind so a widget
+/// already on the Home Screen picks the new layout up.
 struct TasksEntry: TimelineEntry {
     let date: Date
     let snapshot: WidgetSnapshot?
     let palette: WidgetPalette
+    /// `vaultKey\nid` -> the state a tap the app has yet to apply asked for.
+    let marks: [String: Bool]
 }
 
 struct TasksProvider: TimelineProvider {
     func placeholder(in context: Context) -> TasksEntry {
-        TasksEntry(date: Date(), snapshot: WidgetSnapshotStore.sample(), palette: .fallback)
+        TasksEntry(date: Date(), snapshot: WidgetSnapshotStore.sample(), palette: .fallback, marks: [:])
     }
 
     func getSnapshot(in context: Context, completion: @escaping (TasksEntry) -> Void) {
         let real = WidgetSnapshotStore.load()
-        let snapshot = (context.isPreview && (real?.tasks.isEmpty ?? true))
-            ? WidgetSnapshotStore.sample()
-            : real
-        completion(TasksEntry(date: Date(), snapshot: snapshot, palette: WidgetPalette(theme: real?.theme)))
+        let empty = (real?.today?.tasks.isEmpty ?? true) && (real?.today?.events?.isEmpty ?? true)
+        let snapshot = context.isPreview && empty ? WidgetSnapshotStore.sample() : real
+        completion(TasksEntry(date: Date(), snapshot: snapshot, palette: WidgetPalette(theme: real?.theme),
+                              marks: WidgetActionLog.marksByVault()))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<TasksEntry>) -> Void) {
         let now = Date()
         let snapshot = WidgetSnapshotStore.load()
-        let entry = TasksEntry(date: now, snapshot: snapshot, palette: WidgetPalette(theme: snapshot?.theme))
-        // Re-render at local midnight so "due today" turns overdue on time;
-        // the app reloads on every task change in between.
+        let palette = WidgetPalette(theme: snapshot?.theme)
+        let marks = WidgetActionLog.marksByVault()
         let midnight = Calendar.current.nextDate(
             after: now, matching: DateComponents(hour: 0, minute: 0, second: 5), matchingPolicy: .nextTime
         ) ?? now.addingTimeInterval(6 * 3600)
-        completion(Timeline(entries: [entry], policy: .after(midnight)))
+        // An entry as each of today's events ends, so it leaves the list on
+        // time, and one at midnight, when tomorrow's due tasks move up and
+        // overdue labels change, without the app having to run.
+        var dates: [Date] = [now]
+        for event in snapshot?.today?.events ?? [] where !event.allDay {
+            let end = event.endDate
+            if end > now && end < midnight { dates.append(end.addingTimeInterval(1)) }
+        }
+        dates.append(midnight)
+        let entries = Array(Set(dates)).sorted().prefix(24).map {
+            TasksEntry(date: $0, snapshot: snapshot, palette: palette, marks: marks)
+        }
+        completion(Timeline(entries: Array(entries), policy: .atEnd))
     }
 }
 
@@ -43,9 +61,55 @@ struct TasksWidget: Widget {
         StaticConfiguration(kind: Self.kind, provider: TasksProvider()) { entry in
             TasksWidgetView(entry: entry)
         }
-        .configurationDisplayName("Today's Tasks")
-        .description("What's due today, overdue, or waiting for a date.")
-        .supportedFamilies([.systemMedium, .systemLarge])
+        .configurationDisplayName("Today")
+        .description("Open tasks from all your vaults, due today first, then today's events.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    }
+}
+
+/// The app's order (widget-today.ts orderTodayTasks), applied again at
+/// render time because an entry past midnight has a different "today".
+enum TodayOrder {
+    static func ordered(_ tasks: [WidgetTodayTask], today: String) -> [WidgetTodayTask] {
+        tasks.enumerated().sorted { a, b in
+            let at = a.element.due == today, bt = b.element.due == today
+            if at != bt { return at }
+            if a.element.createdAt != b.element.createdAt { return a.element.createdAt > b.element.createdAt }
+            return a.offset < b.offset
+        }.map(\.element)
+    }
+
+    /// Whole days from `today` to `iso` (negative when past).
+    static func days(from today: String, to iso: String) -> Int? {
+        guard let a = CalendarWidgetState.date(today), let b = CalendarWidgetState.date(iso) else { return nil }
+        return CalendarWidgetState.isoCalendar.dateComponents([.day], from: a, to: b).day
+    }
+
+    /// "Today", "3d late", "Tomorrow", "Dec 4"; empty for an undated task.
+    static func dueLabel(_ due: String?, today: String) -> String {
+        guard let due else { return "" }
+        if due == today { return "Today" }
+        guard let delta = days(from: today, to: due) else { return due }
+        if delta < 0 { return "\(-delta)d late" }
+        if delta == 1 { return "Tomorrow" }
+        return WidgetFormat.shortDate(iso: due)
+    }
+
+    /// The events still to come today: timed ones until they end, all-day
+    /// ones all day; all-day first, then by start.
+    static func upcoming(_ events: [WidgetTodayEvent], now: Date) -> [WidgetTodayEvent] {
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: now)
+        let end = calendar.date(byAdding: .day, value: 1, to: start) ?? now.addingTimeInterval(86_400)
+        return events
+            .filter { e in
+                if e.allDay { return e.startDate < end && e.endDate > start }
+                return e.startDate < end && e.endDate > now
+            }
+            .sorted { a, b in
+                if a.allDay != b.allDay { return a.allDay }
+                return a.start < b.start
+            }
     }
 }
 
@@ -53,103 +117,212 @@ struct TasksWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let entry: TasksEntry
 
-    private var isLarge: Bool { family == .systemLarge }
-    private var maxRows: Int { isLarge ? 8 : 3 }
-    private var rowHeight: CGFloat { isLarge ? 34 : 30 }
+    private var data: WidgetTodayData? { entry.snapshot?.today }
+    private var todayIso: String { WidgetFormat.isoDate(entry.date) }
+    private var showVaults: Bool { (data?.vaults?.count ?? 1) > 1 && family != .systemSmall }
+
+    private var tasks: [WidgetTodayTask] { TodayOrder.ordered(data?.tasks ?? [], today: todayIso) }
+    private var events: [WidgetTodayEvent] { TodayOrder.upcoming(data?.events ?? [], now: entry.date) }
+
+    /// Rows that fit, as in the older widget: tasks first, events below.
+    private var budget: (tasks: Int, events: Int) {
+        let eventCount = events.count
+        switch family {
+        case .systemSmall:
+            let t = min(tasks.count, 3)
+            return (t, min(eventCount, max(0, 3 - t)))
+        case .systemLarge:
+            let e = min(eventCount, 5)
+            return (e >= 3 ? 7 : (e > 0 ? 8 : 10), e)
+        default:
+            let e = min(eventCount, tasks.count >= 3 ? 2 : 3)
+            return (e == 0 ? 4 : 3, e)
+        }
+    }
 
     var body: some View {
         let p = entry.palette
-        let todayIso = WidgetFormat.isoDate(entry.date)
-        let all = entry.snapshot?.tasks ?? []
-        let rows = Array(all.prefix(maxRows))
-        let hidden = max(0, (entry.snapshot?.todayCount ?? 0) - rows.count)
-        VStack(alignment: .leading, spacing: 0) {
-            header(p, todayIso: todayIso)
-            if rows.isEmpty {
+        let fit = budget
+        let shownTasks = Array(tasks.prefix(fit.tasks))
+        let shownEvents = Array(events.prefix(fit.events))
+        let hidden = max(0, (data?.taskCount ?? tasks.count) - shownTasks.count)
+        VStack(alignment: .leading, spacing: 2) {
+            header(p)
+            if shownTasks.isEmpty && shownEvents.isEmpty {
                 emptyState(p)
             } else {
-                ForEach(rows) { task in
-                    Link(destination: ZenLinks.task(id: task.id, path: task.path)) {
-                        row(task, p, todayIso: todayIso)
-                    }
+                ForEach(shownTasks, id: \.rowID) { task in
+                    taskRow(task, p)
                 }
-                if hidden > 0 && isLarge {
-                    Text("+\(hidden) more")
-                        .font(.system(size: 11, weight: .medium))
+                if hidden > 0 && family == .systemLarge {
+                    Text("+ \(hidden) more")
+                        .font(.system(size: 10))
                         .foregroundColor(p.muted)
-                        .padding(.top, 4)
+                }
+                if !shownEvents.isEmpty {
+                    if !shownTasks.isEmpty {
+                        Rectangle()
+                            .fill(p.muted.opacity(0.25))
+                            .frame(height: 0.5)
+                            .padding(.vertical, 3)
+                    }
+                    ForEach(shownEvents, id: \.key) { event in
+                        eventRow(event, p)
+                    }
                 }
                 Spacer(minLength: 0)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .zenWidgetBackground(p.bg)
-        .widgetURL(ZenLinks.tasks)
+        .widgetURL(ZenLinks.home)
     }
 
-    private func header(_ p: WidgetPalette, todayIso: String) -> some View {
-        let today = entry.snapshot?.todayCount ?? 0
-        let overdue = (entry.snapshot?.tasks ?? []).filter { isOverdue($0, todayIso: todayIso) }.count
-        let overdueTotal = max(overdue, entry.snapshot?.overdueCount ?? 0)
+    // MARK: Header
+
+    private func header(_ p: WidgetPalette) -> some View {
+        let overdue = tasks.filter { isOverdue($0) }.count
+        let open = data?.taskCount ?? 0
         return HStack(spacing: 6) {
-            Image(systemName: "checkmark.square")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(p.accent)
             Text("Today")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(p.fg)
-            Spacer(minLength: 8)
-            if overdueTotal > 0 {
-                Text("\(overdueTotal) overdue")
-                    .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 15, weight: .bold))
+                .foregroundColor(p.accent)
+            Spacer(minLength: 4)
+            if overdue > 0 {
+                Text("\(overdue) overdue")
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundColor(p.red)
-            } else if today > 0 {
-                Text("\(today) open")
-                    .font(.system(size: 11, weight: .medium))
+            } else if family != .systemLarge && open > 0 {
+                Text("\(open) open")
+                    .font(.system(size: 10, weight: .medium))
                     .foregroundColor(p.muted)
+            }
+            if family != .systemSmall {
+                Link(destination: ZenLinks.calendar(date: todayIso, add: true)) {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundColor(p.accent)
+                }
             }
         }
         .frame(height: 22)
-        .padding(.bottom, 4)
     }
 
-    private func isOverdue(_ task: WidgetTask, todayIso: String) -> Bool {
-        if let due = task.due { return due < todayIso }
-        return task.overdue
+    // MARK: Tasks
+
+    private func isOverdue(_ task: WidgetTodayTask) -> Bool {
+        guard let due = task.due else { return false }
+        return due < todayIso
     }
 
-    private func row(_ task: WidgetTask, _ p: WidgetPalette, todayIso: String) -> some View {
-        let overdue = isOverdue(task, todayIso: todayIso)
-        var detail = task.noteTitle
-        if overdue, let due = task.due {
-            detail = "\(WidgetFormat.shortDate(iso: due)) · \(task.noteTitle)"
-        }
-        return HStack(spacing: 8) {
-            Image(systemName: task.inProgress ? "circle.lefthalf.filled" : "square")
-                .font(.system(size: 13, weight: .regular))
-                .foregroundColor(overdue ? p.red : p.muted)
-                .frame(width: 16)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(task.content)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(p.fg)
-                    .lineLimit(1)
-                Text(detail)
-                    .font(.system(size: 10.5))
-                    .foregroundColor(overdue ? p.red : p.muted)
-                    .lineLimit(1)
+    private func taskRow(_ task: WidgetTodayTask, _ p: WidgetPalette) -> some View {
+        let checked = entry.marks[task.rowID] ?? false
+        let overdue = isOverdue(task)
+        let label = TodayOrder.dueLabel(task.due, today: todayIso)
+        return HStack(spacing: 4) {
+            tickButton(task, checked: checked, overdue: overdue, p)
+            Link(destination: ZenLinks.task(id: task.id, path: task.path, vault: task.vaultKey)) {
+                HStack(spacing: 4) {
+                    Text(task.content)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(checked ? p.muted : p.fg)
+                        .strikethrough(checked, color: p.muted)
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    if showVaults, let vault = task.vaultName, !vault.isEmpty {
+                        badge(vault, p)
+                    }
+                    if !label.isEmpty && family != .systemSmall {
+                        Text(label)
+                            .font(.system(size: 9.5, weight: overdue ? .semibold : .regular))
+                            .foregroundColor(overdue ? p.red : p.muted)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            Spacer(minLength: 0)
         }
-        .frame(height: rowHeight)
-        .contentShape(Rectangle())
+    }
+
+    private func tickIcon(_ task: WidgetTodayTask, checked: Bool, overdue: Bool, _ p: WidgetPalette) -> some View {
+        let symbol = checked ? "checkmark.circle.fill" : (task.inProgress == true ? "circle.lefthalf.filled" : "circle")
+        return Image(systemName: symbol)
+            .font(.system(size: 14))
+            .foregroundColor(checked ? p.muted : (overdue ? p.red : p.accent))
+            .frame(width: 22, height: 22)
+            .contentShape(Rectangle())
+    }
+
+    /// A Button, not a Toggle, as on the Calendar widget: the reload after
+    /// the tap draws the circle from the log. A task the widget may not tick
+    /// (a file task, a repeating one in another vault) opens instead.
+    @ViewBuilder
+    private func tickButton(_ task: WidgetTodayTask, checked: Bool, overdue: Bool, _ p: WidgetPalette) -> some View {
+        if #available(iOS 17.0, *) {
+            if let toggled = task.toggled {
+                Button(intent: ToggleCalendarTaskIntent(
+                    checked: !checked, taskID: task.id, path: task.path, line: task.line, raw: task.raw,
+                    toggled: toggled, vaultKey: task.vaultKey
+                )) {
+                    tickIcon(task, checked: checked, overdue: overdue, p)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(checked ? "Untick \(task.content)" : "Complete \(task.content)")
+            } else {
+                openIcon(task, checked: checked, overdue: overdue, p)
+            }
+        } else {
+            openIcon(task, checked: checked, overdue: overdue, p)
+        }
+    }
+
+    private func openIcon(_ task: WidgetTodayTask, checked: Bool, overdue: Bool, _ p: WidgetPalette) -> some View {
+        Link(destination: ZenLinks.task(id: task.id, path: task.path, vault: task.vaultKey)) {
+            tickIcon(task, checked: checked, overdue: overdue, p)
+        }
+    }
+
+    // MARK: Events
+
+    private func eventRow(_ event: WidgetTodayEvent, _ p: WidgetPalette) -> some View {
+        HStack(spacing: 6) {
+            Text(event.allDay ? "All day" : event.startDate.formatted(date: .omitted, time: .shortened))
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundColor(p.muted)
+                .lineLimit(1)
+                .frame(minWidth: 44, alignment: .leading)
+            Text(event.title)
+                .font(.system(size: 11.5))
+                .foregroundColor(p.fg)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            if showVaults, let vault = event.vaultName, !vault.isEmpty {
+                badge(vault, p)
+            }
+        }
+        .frame(height: 16)
+    }
+
+    // MARK: Pieces
+
+    /// Which vault a row is from, shown only when the list spans two or more.
+    private func badge(_ name: String, _ p: WidgetPalette) -> some View {
+        Text(name)
+            .font(.system(size: 8, weight: .medium))
+            .foregroundColor(p.muted)
+            .lineLimit(1)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(p.muted.opacity(0.15)))
+            .frame(maxWidth: 64)
     }
 
     private func emptyState(_ p: WidgetPalette) -> some View {
-        let ready = entry.snapshot?.tasksReady ?? false
+        let ready = data?.ready ?? false
         return VStack(alignment: .leading, spacing: 3) {
             Spacer(minLength: 0)
-            if entry.snapshot == nil || !ready {
+            if data == nil || !ready {
                 Text("Open ZenNotes once")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(p.fg)
@@ -157,15 +330,10 @@ struct TasksWidgetView: View {
                     .font(.system(size: 12))
                     .foregroundColor(p.muted)
             } else {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(p.accent)
-                    Text("All clear")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(p.fg)
-                }
-                Text("Nothing due today.")
+                Text("All clear 🎉")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(p.fg)
+                Text("No open tasks or events left today.")
                     .font(.system(size: 12))
                     .foregroundColor(p.muted)
             }

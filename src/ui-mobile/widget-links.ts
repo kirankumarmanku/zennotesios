@@ -4,7 +4,11 @@
  *
  *   zennotes://new                     create a note in the Inbox and open it
  *   zennotes://open?path=<enc>         open a note by vault-relative path
- *   zennotes://task?id=<enc>&path=<enc> jump to a task line (VaultTask id)
+ *   zennotes://task?id=<enc>&path=<enc>[&vault=<enc>]
+ *                                      jump to a task line (VaultTask id); the
+ *                                      Today widget names the task's vault by
+ *                                      its switcher token, and the app opens
+ *                                      that vault first when another is open
  *   zennotes://tasks                   the Tasks view
  *   zennotes://home                    the Home dashboard
  *   zennotes://calendar[?date=<day>&add=1]
@@ -23,7 +27,7 @@
 export type WidgetLink =
   | { kind: 'new' }
   | { kind: 'open'; path: string }
-  | { kind: 'task'; id: string; path: string }
+  | { kind: 'task'; id: string; path: string; vault?: string }
   | { kind: 'tasks' }
   | { kind: 'home' }
   | { kind: 'calendar'; date: string | null; add: boolean }
@@ -36,6 +40,18 @@ export function isSafeVaultPath(path: string): boolean {
   if (!path || path.length > 2048) return false
   if (path.startsWith('/') || path.includes('\\') || path.includes('\0')) return false
   return path.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..')
+}
+
+/** An on-device or iCloud vault's switcher token (mobile-bridge.ts), the
+ *  only kinds a link may switch to. */
+export function isVaultToken(value: string | null): value is string {
+  if (!value || value.length > 512 || /[\0\\]/.test(value)) return false
+  const name = value.startsWith('zn://vaults/')
+    ? value.slice('zn://vaults/'.length)
+    : value.startsWith('zn://icloud-vaults/')
+      ? value.slice('zn://icloud-vaults/'.length)
+      : ''
+  return name !== '' && !name.includes('/') && name !== '.' && name !== '..'
 }
 
 /** `YYYY-MM-DD` naming a day that exists (no 2026-02-30). */
@@ -71,7 +87,8 @@ export function parseWidgetLink(raw: string): WidgetLink | null {
       const hash = id.lastIndexOf('#')
       const path = url.searchParams.get('path') ?? (hash > 0 ? id.slice(0, hash) : '')
       if (!id || !isSafeVaultPath(path)) return null
-      return { kind: 'task', id, path }
+      const vault = url.searchParams.get('vault')
+      return isVaultToken(vault) ? { kind: 'task', id, path, vault } : { kind: 'task', id, path }
     }
     case 'calendar': {
       const date = url.searchParams.get('date')

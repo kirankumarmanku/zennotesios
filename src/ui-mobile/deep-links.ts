@@ -28,9 +28,11 @@ import { openNote, openAppPage } from '@zennotes/app-core/navigation'
 import { getTasksSnapshot, refreshTasks, openTask } from '@zennotes/app-core/tasks'
 import { runAppCommand } from '@zennotes/app-core/commands'
 import { openDateNote } from '@zennotes/app-core/calendar'
+import { openLocalVault } from '@zennotes/app-core/workspace'
 import { captureMobileWorkspace } from './workspace-context'
 import { isMobileNoteIndexReady } from '../bridge/mobile-bridge'
 import { ZenWidgets } from '../bridge/widgets'
+import { currentWidgetVaultToken } from '../bridge/widget-vaults'
 import { setDrawerOpen } from './drawer-state'
 import { goHome } from './nav'
 import { closeNoteMenu } from './note-actions'
@@ -136,7 +138,13 @@ async function run(link: WidgetLink): Promise<void> {
       else goHome()
       return
     case 'task':
-      await openToRead(() => openLinkedTask(s, link))
+      // The Today widget lists every vault's tasks: one in another vault
+      // opens that vault first, as picking it in the drawer would.
+      if (link.vault && !(await switchToVault(link.vault))) {
+        goHome()
+        return
+      }
+      await openToRead(() => openLinkedTask(getShellSnapshot(), link))
       return
     case 'tasks':
       await openAppPage('tasks')
@@ -156,6 +164,37 @@ async function run(link: WidgetLink): Promise<void> {
       }
       return
   }
+}
+
+/** Open the vault a link names, unless it is open already, and wait for
+ *  its notes. False when it could not be opened. */
+async function switchToVault(token: string): Promise<boolean> {
+  if ((await currentWidgetVaultToken()) === token) return true
+  const before = getShellSnapshot().vault?.root ?? null
+  try {
+    await openLocalVault(token)
+  } catch (err) {
+    console.error('widget link vault switch failed', err)
+    return false
+  }
+  await new Promise<void>((resolve) => {
+    const settled = (): boolean => getShellSnapshot().vault?.root !== before && isReady()
+    if (settled()) {
+      resolve()
+      return
+    }
+    const unsub = subscribeShell(() => {
+      if (!settled()) return
+      unsub()
+      window.clearTimeout(deadline)
+      resolve()
+    })
+    const deadline = window.setTimeout(() => {
+      unsub()
+      resolve()
+    }, READY_TIMEOUT_MS)
+  })
+  return (await currentWidgetVaultToken()) === token
 }
 
 async function openLinkedTask(s: StoreState, link: Extract<WidgetLink, { kind: 'task' }>): Promise<void> {

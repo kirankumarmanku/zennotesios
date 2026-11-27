@@ -58,6 +58,57 @@ struct WidgetTaskCounts: Decodable {
     let overdue: Int
 }
 
+/// One open task on the Today widget (src/bridge/widget-today.ts), from
+/// whichever vault on the phone it is in.
+struct WidgetTodayTask: Decodable {
+    let id: String
+    let path: String
+    /// The vault's switcher token: what a tick is logged against and what a
+    /// tap opens first when another vault is open.
+    let vaultKey: String
+    let vaultName: String?
+    let noteTitle: String
+    let content: String
+    /// ISO YYYY-MM-DD; nil for an undated task.
+    let due: String?
+    let inProgress: Bool?
+    let priority: String?
+    /// ms since epoch: when the task was written, as near as the app knows.
+    let createdAt: Double
+    let line: Int
+    let raw: String
+    /// The line ticked; nil when the widget may not tick this task.
+    let toggled: String?
+
+    /// Unique across vaults (two vaults can hold the same path).
+    var rowID: String { "\(vaultKey)\n\(id)" }
+}
+
+struct WidgetTodayEvent: Decodable {
+    let key: String
+    let title: String
+    /// ms since epoch; an all-day event spans local midnights.
+    let start: Double
+    let end: Double
+    let allDay: Bool
+    let vaultName: String?
+
+    var startDate: Date { Date(timeIntervalSince1970: start / 1000) }
+    var endDate: Date { Date(timeIntervalSince1970: end / 1000) }
+}
+
+/// The Today widget's block: open tasks from every vault, then today's and
+/// tomorrow's events (the widget orders and trims them at render time).
+struct WidgetTodayData: Decodable {
+    let tasks: [WidgetTodayTask]
+    let taskCount: Int?
+    let events: [WidgetTodayEvent]?
+    let vaults: [String]?
+    let overdueCount: Int?
+    let ready: Bool?
+    let actionsAck: Double?
+}
+
 struct WidgetSnapshot: Decodable {
     let version: Int
     /// ms since epoch.
@@ -74,6 +125,8 @@ struct WidgetSnapshot: Decodable {
     /// The Pinned Note widget's note; nil when none is pinned, the pinned
     /// note is gone, or the shell predates the widget.
     let pinnedNote: WidgetPinnedNote?
+    /// The Today widget's block; nil from a shell that predates it.
+    let today: WidgetTodayData?
 
     var generatedDate: Date { Date(timeIntervalSince1970: generatedAt / 1000) }
     var todayCount: Int { taskCounts?.today ?? tasks.count }
@@ -201,7 +254,43 @@ enum WidgetSnapshotStore {
                 path: "inbox/Reading list.md", title: "Reading list", folder: "inbox",
                 updatedAt: ms - 25 * minute,
                 preview: "☐ The Pragmatic Programmer\n☑ Designing Data-Intensive Applications\n☐ A Philosophy of Software Design\n\nBorrow Staff Engineer from the library."
-            )
+            ),
+            today: sampleToday(now: now)
+        )
+    }
+
+    /// The Today widget's gallery preview: two vaults' tasks and a few events.
+    static func sampleToday(now: Date) -> WidgetTodayData {
+        let ms = now.timeIntervalSince1970 * 1000
+        let hour = 3_600_000.0
+        let today = WidgetFormat.isoDate(now)
+        let earlier = WidgetFormat.isoDate(now.addingTimeInterval(-2 * 86_400))
+        func task(_ id: String, _ content: String, vault: String, due: String?, age: Double) -> WidgetTodayTask {
+            WidgetTodayTask(id: id, path: "inbox/\(id).md", vaultKey: "zn://vaults/\(vault)", vaultName: vault,
+                            noteTitle: "Notes", content: content, due: due, inProgress: false, priority: nil,
+                            createdAt: ms - age * hour, line: 0, raw: "- [ ] \(content)", toggled: "- [x] \(content)")
+        }
+        let startOfDay = Calendar.current.startOfDay(for: now).timeIntervalSince1970 * 1000
+        return WidgetTodayData(
+            tasks: [
+                task("a#0", "Reply to the design review", vault: "Work", due: today, age: 30),
+                task("b#0", "Call the dentist", vault: "Personal", due: today, age: 2),
+                task("c#0", "Draft the release notes", vault: "Work", due: nil, age: 1),
+                task("d#0", "Book the October flights", vault: "Personal", due: earlier, age: 5),
+                task("e#0", "Plan next week's focus", vault: "Work", due: nil, age: 48),
+                task("f#0", "Pick up coffee beans", vault: "Personal", due: nil, age: 72)
+            ],
+            taskCount: 6,
+            events: [
+                WidgetTodayEvent(key: "s1", title: "Team standup", start: max(ms + hour, startOfDay + 10 * hour),
+                                 end: max(ms + 1.5 * hour, startOfDay + 10.5 * hour), allDay: false, vaultName: "Work"),
+                WidgetTodayEvent(key: "s2", title: "1:1 with Anil", start: max(ms + 3 * hour, startOfDay + 14 * hour),
+                                 end: max(ms + 3.5 * hour, startOfDay + 14.5 * hour), allDay: false, vaultName: "Work")
+            ],
+            vaults: ["Work", "Personal"],
+            overdueCount: 1,
+            ready: true,
+            actionsAck: nil
         )
     }
 

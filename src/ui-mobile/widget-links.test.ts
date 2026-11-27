@@ -33,6 +33,23 @@ test('task carries the VaultTask id; the path is explicit or derived from the id
     id: 'quick/Q.md#0',
     path: 'quick/Q.md'
   })
+  assert.deepEqual(
+    parseWidgetLink('zennotes://task?id=inbox%2FA.md%233&path=inbox%2FA.md&vault=zn%3A%2F%2Ficloud-vaults%2FWork%2520Notes'),
+    { kind: 'task', id: 'inbox/A.md#3', path: 'inbox/A.md', vault: 'zn://icloud-vaults/Work%20Notes' }
+  )
+  assert.deepEqual(
+    parseWidgetLink('zennotes://task?id=a.md%230&vault=zn%3A%2F%2Fvaults%2FPersonal'),
+    { kind: 'task', id: 'a.md#0', path: 'a.md', vault: 'zn://vaults/Personal' }
+  )
+  // Anything but a local or iCloud token is ignored, not followed.
+  assert.deepEqual(
+    parseWidgetLink('zennotes://task?id=a.md%230&vault=zn%3A%2F%2Fexternal-vaults%2Fx'),
+    { kind: 'task', id: 'a.md#0', path: 'a.md' }
+  )
+  assert.deepEqual(
+    parseWidgetLink('zennotes://task?id=a.md%230&vault=zn%3A%2F%2Fvaults%2F..%2Fx'),
+    { kind: 'task', id: 'a.md#0', path: 'a.md' }
+  )
   assert.equal(parseWidgetLink('zennotes://task?id=%230'), null)
   assert.equal(parseWidgetLink('zennotes://task'), null)
 })

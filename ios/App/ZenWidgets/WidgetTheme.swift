@@ -110,8 +110,11 @@ enum ZenLinks {
         URL(string: "zennotes://open?path=\(encode(path))") ?? home
     }
 
-    static func task(id: String, path: String) -> URL {
-        URL(string: "zennotes://task?id=\(encode(id))&path=\(encode(path))") ?? open(path)
+    /// `vault` is the task's vault token (the Today widget lists every
+    /// vault's tasks); the app opens that vault first when another is open.
+    static func task(id: String, path: String, vault: String? = nil) -> URL {
+        let vaultPart = vault.map { "&vault=\(encode($0))" } ?? ""
+        return URL(string: "zennotes://task?id=\(encode(id))&path=\(encode(path))\(vaultPart)") ?? open(path)
     }
 
     /// The Calendar sheet on a day; `add` puts the cursor in "Add a task".

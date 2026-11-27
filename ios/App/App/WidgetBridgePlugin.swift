@@ -75,12 +75,15 @@ public class WidgetBridgePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    /// The newest Calendar widget tap this snapshot says the app applied.
+    /// The newest widget tap this snapshot says the app applied. The
+    /// Calendar and Today widgets share one log; either block can carry the
+    /// ack (the calendar is null while it could not be built).
     private static func actionsAck(_ json: String) -> Double {
-        guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
-              let calendar = object["calendar"] as? [String: Any]
+        guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
         else { return 0 }
-        return calendar["actionsAck"] as? Double ?? 0
+        let calendar = (object["calendar"] as? [String: Any])?["actionsAck"] as? Double ?? 0
+        let today = (object["today"] as? [String: Any])?["actionsAck"] as? Double ?? 0
+        return max(calendar, today)
     }
 
     /// The Calendar widget's logged taps, oldest first. Reading leaves them

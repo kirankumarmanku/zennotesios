@@ -1,0 +1,232 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  capTodayTasks,
+  createdStamp,
+  dailyNoteDue,
+  displayContent,
+  locateTick,
+  openTodayTasks,
+  orderTodayTasks,
+  parseTaskLedger,
+  selectTodayEvents,
+  stampTaskCreation,
+  todayRowsForVault,
+  type StampInput,
+  type TodayTaskSource
+} from './widget-today.ts'
+
+function task(over: Partial<TodayTaskSource> = {}): TodayTaskSource {
+  return {
+    id: 'inbox/a.md#0',
+    sourcePath: 'inbox/a.md',
+    noteTitle: 'a',
+    noteFolder: 'inbox',
+    lineNumber: 0,
+    taskIndex: 0,
+    rawText: '- [ ] Do it',
+    content: 'Do it',
+    checked: false,
+    forwarded: false,
+    cancelled: false,
+    inProgress: false,
+    waiting: false,
+    ...over
+  }
+}
+
+test('openTodayTasks keeps open work in live notes only', () => {
+  const live = new Set(['inbox/a.md', 'archive/b.md'])
+  const tasks = [
+    task({ id: 'open' }),
+    task({ id: 'done', checked: true }),
+    task({ id: 'fwd', forwarded: true }),
+    task({ id: 'cancel', cancelled: true }),
+    task({ id: 'wait', waiting: true }),
+    task({ id: 'started', inProgress: true }),
+    task({ id: 'gone', sourcePath: 'inbox/gone.md' }),
+    task({ id: 'archived', sourcePath: 'archive/b.md', noteFolder: 'archive' }),
+    task({ id: 'empty', content: '  created:2026-01-01 ' })
+  ]
+  assert.deepEqual(openTodayTasks(tasks, live).map((t) => t.id), ['open', 'started'])
+  assert.deepEqual(openTodayTasks(tasks, live, true).map((t) => t.id), ['open', 'started', 'archived'])
+})
+
+test('dailyNoteDue reads the default daily title when the setting is on', () => {
+  const on = { enabled: true }
+  assert.equal(dailyNoteDue('2026-11-27', 'inbox', on), '2026-11-27')
+  assert.equal(dailyNoteDue('2026-11-27', 'inbox', { enabled: true, tasksDueOnNoteDate: false }), null)
+  assert.equal(dailyNoteDue('2026-11-27', 'inbox', { enabled: false }), null)
+  assert.equal(dailyNoteDue('2026-11-27', 'archive', on), null)
+  assert.equal(dailyNoteDue('2026-02-30', 'inbox', on), null)
+  assert.equal(dailyNoteDue('Groceries', 'inbox', on), null)
+})
+
+test('createdStamp reads the older app, field and Obsidian stamps', () => {
+  assert.equal(createdStamp('- [ ] Call created:2026-11-20T09:30'), new Date(2026, 10, 20, 9, 30).getTime())
+  assert.equal(createdStamp('- [ ] Call created:2026-11-20'), new Date(2026, 10, 20).getTime())
+  assert.equal(createdStamp('- [ ] Call ➕ 2026-11-19'), new Date(2026, 10, 19).getTime())
+  assert.equal(createdStamp('- [ ] Call', { created: '2026-11-18' }), new Date(2026, 10, 18).getTime())
+  assert.equal(createdStamp('- [ ] Call created:2026-13-40'), null)
+  assert.equal(createdStamp('- [ ] Recreated:2026-11-20 nothing'), null)
+  assert.equal(createdStamp('- [ ] Call'), null)
+})
+
+test('displayContent drops creation stamps', () => {
+  assert.equal(displayContent('Call Anil created:2026-11-20T09:30'), 'Call Anil')
+  assert.equal(displayContent('Call ➕ 2026-11-19 Anil'), 'Call Anil')
+  assert.equal(displayContent('Plain'), 'Plain')
+})
+
+test('parseTaskLedger drops anything malformed', () => {
+  assert.deepEqual(parseTaskLedger(null), {})
+  assert.deepEqual(parseTaskLedger('nope'), {})
+  assert.deepEqual(
+    parseTaskLedger(JSON.stringify({ v: { seen: { k: [5, 1], bad: [1], worse: 'x' } }, w: 3 })),
+    { v: { seen: { k: [5, 1] } } }
+  )
+})
+
+function stamp(over: Partial<StampInput>): StampInput {
+  return { sourcePath: 'inbox/a.md', content: 'x', taskIndex: 0, lineNumber: 0, rawText: '- [ ] x', noteCreatedAt: 1000, ...over }
+}
+
+test('stampTaskCreation seeds from the note, then remembers first sightings', () => {
+  const first = stampTaskCreation(undefined, [
+    stamp({ content: 'older', lineNumber: 2, taskIndex: 0 }),
+    stamp({ content: 'newer', lineNumber: 5, taskIndex: 1 })
+  ], 9_000_000)
+  assert.deepEqual(first.created, [1002, 1005])
+
+  // A task added to an existing note later is "now"; known ones keep theirs.
+  const second = stampTaskCreation(first.entry, [
+    stamp({ content: 'older', lineNumber: 2, taskIndex: 0 }),
+    stamp({ content: 'newer', lineNumber: 5, taskIndex: 1 }),
+    stamp({ content: 'brand new', lineNumber: 6, taskIndex: 2 })
+  ], 9_000_000, 8_000_000)
+  assert.deepEqual(second.created, [1002, 1005, 9_000_006])
+
+  // Editing a task's text keeps its time; a vanished task leaves the ledger.
+  const third = stampTaskCreation(second.entry, [
+    stamp({ content: 'older, reworded', lineNumber: 2, taskIndex: 0 }),
+    stamp({ content: 'brand new', lineNumber: 5, taskIndex: 1 })
+  ], 9_500_000, 9_000_000)
+  assert.deepEqual(third.created, [1002, 9_000_006])
+  assert.equal(Object.keys(third.entry.seen).length, 2)
+
+  // A note created since the last sighting (synced in) gives its own time.
+  const fourth = stampTaskCreation(third.entry, [
+    stamp({ sourcePath: 'inbox/b.md', content: 'synced', lineNumber: 3, noteCreatedAt: 9_200_000 })
+  ], 9_600_000, 9_100_000)
+  assert.deepEqual(fourth.created, [9_200_003])
+
+  // A stamp on the line wins over everything.
+  const fifth = stampTaskCreation(undefined, [stamp({ rawText: '- [ ] x created:2026-11-20' })], 9_000_000)
+  assert.deepEqual(fifth.created, [new Date(2026, 10, 20).getTime()])
+})
+
+test('orderTodayTasks puts today first, then newest created', () => {
+  const rows = [
+    { id: 'old', due: null, createdAt: 1 },
+    { id: 'today-old', due: '2026-11-27', createdAt: 2 },
+    { id: 'overdue-new', due: '2026-11-20', createdAt: 50 },
+    { id: 'today-new', due: '2026-11-27', createdAt: 9 },
+    { id: 'future-mid', due: '2026-12-10', createdAt: 20 },
+    { id: 'newest', due: null, createdAt: 99 }
+  ]
+  assert.deepEqual(
+    orderTodayTasks(rows, '2026-11-27').map((r) => r.id),
+    ['today-new', 'today-old', 'newest', 'overdue-new', 'future-mid', 'old']
+  )
+})
+
+test('capTodayTasks keeps today and tomorrow past the cap', () => {
+  const rows = [
+    ...Array.from({ length: 5 }, (_, i) => ({ id: `n${i}`, due: null, createdAt: 100 + i })),
+    { id: 'tomorrow', due: '2026-11-28', createdAt: 1 },
+    { id: 'today', due: '2026-11-27', createdAt: 0 }
+  ]
+  assert.deepEqual(
+    capTodayTasks(rows, '2026-11-27', '2026-11-28', 3).map((r) => r.id),
+    ['today', 'n4', 'tomorrow']
+  )
+})
+
+test('selectTodayEvents dedupes across vaults and sorts all-day first', () => {
+  const from = new Date(2026, 10, 27).getTime()
+  const to = new Date(2026, 10, 29).getTime()
+  const at = (h: number, day = 27): string => new Date(2026, 10, day, h).toISOString()
+  const events = selectTodayEvents(
+    [
+      {
+        vaultName: 'Work',
+        meetings: [
+          { key: 'b', title: 'Standup', start: at(10), end: at(10.5), allDay: false },
+          { key: 'y', title: 'Yesterday', start: at(9, 26), end: at(10, 26), allDay: false },
+          { key: 'h', title: 'Holiday', start: '2026-11-27', end: '2026-11-28', allDay: true },
+          { key: 't', title: 'Tomorrow', start: at(9, 28), end: at(10, 28), allDay: false },
+          { key: 'z', title: 'Too late', start: at(9, 29), end: at(10, 29), allDay: false }
+        ]
+      },
+      {
+        vaultName: 'Personal',
+        meetings: [
+          { key: 'b2', title: 'standup', start: at(10), end: at(10.5), allDay: false },
+          { key: 'c', title: 'Dentist', start: at(8), end: at(9), allDay: false }
+        ]
+      }
+    ],
+    from,
+    to
+  )
+  assert.deepEqual(events.map((e) => `${e.title}/${e.vaultName}`), [
+    'Holiday/Work',
+    'Dentist/Personal',
+    'Standup/Work',
+    'Tomorrow/Work'
+  ])
+  assert.equal(events[0]!.start, from)
+})
+
+test('locateTick finds the line where it was, or alone elsewhere', () => {
+  const lines = ['# Note', '- [ ] a', '- [ ] b\r', '- [x] c']
+  assert.deepEqual(locateTick(lines, 1, '- [ ] a', '- [x] a'), { index: 1 })
+  assert.deepEqual(locateTick(lines, 2, '- [ ] b', '- [x] b'), { index: 2 })
+  assert.deepEqual(locateTick(lines, 0, '- [ ] a', '- [x] a'), { index: 1 })
+  assert.equal(locateTick(lines, 3, '- [ ] c', '- [x] c'), 'unchanged')
+  assert.equal(locateTick(lines, 1, '- [ ] gone', '- [x] gone'), 'stale')
+  assert.equal(locateTick(['- [ ] a', '- [ ] a'], 5, '- [ ] a', '- [x] a'), 'stale')
+})
+
+test('todayRowsForVault builds rows with due days, stamps and ticks', () => {
+  const tasks = [
+    task({ id: 'inbox/2026-11-27.md#0', sourcePath: 'inbox/2026-11-27.md', noteTitle: '2026-11-27', lineNumber: 3, rawText: '- [ ] Daily one', content: 'Daily one' }),
+    task({ id: 'inbox/a.md#0', lineNumber: 1, rawText: '- [ ] Call created:2026-11-20', content: 'Call created:2026-11-20', due: '2026-11-30' }),
+    task({ id: 'inbox/a.md#1', taskIndex: 1, lineNumber: 2, kind: 'file', checked: true })
+  ]
+  const out = todayRowsForVault({
+    vaultKey: 'zn://vaults/Work',
+    vaultName: 'Work',
+    tasks,
+    notes: [{ path: 'inbox/a.md', createdAt: 500 }, { path: 'inbox/2026-11-27.md', createdAt: 700 }],
+    dailyNotes: { enabled: true },
+    showArchived: false,
+    ledger: undefined,
+    now: 9_000,
+    ticked: (t) => (t.kind === 'file' ? null : t.rawText.replace('[ ]', '[x]'))
+  })
+  assert.equal(out.changed, true)
+  assert.equal(out.entry.at, 9_000)
+  assert.deepEqual(out.rows.map((r) => [r.id, r.due, r.createdAt, r.content, r.toggled]), [
+    ['inbox/2026-11-27.md#0', '2026-11-27', 703, 'Daily one', '- [x] Daily one'],
+    ['inbox/a.md#0', '2026-11-30', new Date(2026, 10, 20).getTime(), 'Call', '- [x] Call created:2026-11-20']
+  ])
+  const again = todayRowsForVault({ ...{
+    vaultKey: 'zn://vaults/Work', vaultName: 'Work', tasks, dailyNotes: undefined, showArchived: false,
+    notes: [{ path: 'inbox/a.md', createdAt: 500 }, { path: 'inbox/2026-11-27.md', createdAt: 700 }],
+    ticked: () => null
+  }, ledger: out.entry, now: 20_000 })
+  assert.equal(again.changed, false)
+  assert.equal(again.entry.at, 9_000)
+  assert.equal(again.rows[0]!.due, null)
+})

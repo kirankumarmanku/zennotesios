@@ -92,6 +92,19 @@ enum WidgetActionLog {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// `vaultKey\nid` -> the state the latest tap on that task asked for, in
+    /// every vault (the Today widget lists them all).
+    static func marksByVault() -> [String: Bool] {
+        var out: [String: Bool] = [:]
+        for action in read() {
+            if let key = action["vaultKey"] as? String, let id = action["id"] as? String,
+               let checked = action["checked"] as? Bool {
+                out["\(key)\n\(id)"] = checked
+            }
+        }
+        return out
+    }
+
     /// Task id -> the state its latest tap in `vaultKey` asked for.
     static func marks(vaultKey: String) -> [String: Bool] {
         var out: [String: Bool] = [:]

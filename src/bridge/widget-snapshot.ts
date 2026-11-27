@@ -16,6 +16,7 @@
 import type { NoteMeta } from '@zennotes/bridge-contract/ipc'
 import type { VaultTask } from '@zennotes/shared-domain/tasks'
 import type { WidgetCalendar } from './widget-calendar.ts'
+import type { WidgetToday } from './widget-today.ts'
 import { parseThemeBackdropColor } from './keyboard-backdrop-color.ts'
 
 export const WIDGET_SNAPSHOT_VERSION = 1
@@ -97,6 +98,9 @@ export interface WidgetSnapshot {
   /** The Pinned Note widget's note; null when none is pinned or the pinned
    *  note is gone (deleted, renamed, in Trash). */
   pinnedNote: WidgetPinnedNote | null
+  /** The Today widget: open tasks from every vault on the phone, then the
+   *  day's events (widget-today.ts); null while it could not be built. */
+  today: WidgetToday | null
 }
 
 /** ZenNotes' default theme (dark-hard), used before the first publish and

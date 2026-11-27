@@ -19,15 +19,25 @@
  * The Calendar widget's checkbox taps come back through here too: the
  * native side logs each one (widget-calendar.ts), this applies the log at
  * launch and on every return to the foreground, and the next snapshot's
- * `actionsAck` tells the widget which taps it may forget.
+ * `actionsAck` tells the widget which taps it may forget. The Today widget
+ * logs its ticks the same way, against whichever vault the task is in: the
+ * open one goes through core, another vault on the phone through
+ * widget-vaults.ts.
+ *
+ * The Today widget's block (widget-today.ts) lists open tasks from every
+ * vault on the phone, so other vaults are read too (widget-vaults.ts),
+ * again every few minutes while the app is open and on every return to it.
  */
 import { App as CapApp } from '@capacitor/app'
 import { Capacitor, registerPlugin } from '@capacitor/core'
+import { Preferences } from '@capacitor/preferences'
+import type { CalendarMeeting } from '@zennotes/bridge-contract/calendar'
 import { getShellSnapshot, subscribeShell, type ShellSnapshot } from '@zennotes/app-core/shell'
 import { getTasksSnapshot, subscribeTasks, refreshTasks, getTodayTasks, setTaskChecked, type TasksSnapshot } from '@zennotes/app-core/tasks'
 import { getCalendarWidgetData } from '@zennotes/app-core/calendar'
 import { subscribeSettings } from '@zennotes/app-core/settings'
 import { toIsoDateLocal } from '@zennotes/shared-domain/tasks'
+import { toggleTaskAtIndex } from '@zennotes/shared-domain/tasklists'
 import { activeVaultNativeRoot, activeVaultStateKey, isMobileNoteIndexReady } from './mobile-bridge'
 import { getPinnedNotes, subscribePins } from '../ui-mobile/pins'
 import { getWidgetNote, subscribeWidgetNote } from '../ui-mobile/widget-pin'
@@ -42,6 +52,25 @@ import {
   type WidgetTheme
 } from './widget-snapshot'
 import { parseWidgetActions, seenLine, type WidgetCalendar } from './widget-calendar'
+import {
+  capTodayTasks,
+  parseTaskLedger,
+  selectTodayEvents,
+  todayRowsForVault,
+  type TaskLedgerEntry,
+  type WidgetToday,
+  type WidgetTodayTask
+} from './widget-today'
+import {
+  activeWidgetVaultToken,
+  applySideTick,
+  currentWidgetVaultToken,
+  isSideWidgetVault,
+  refreshWidgetVaults,
+  sideTaskTickable,
+  sideVaultMeetings,
+  sideWidgetVaults
+} from './widget-vaults'
 
 interface ZenWidgetsPlugin {
   update(options: { snapshot: string }): Promise<void>
@@ -142,6 +171,185 @@ async function buildPinnedNote(state: StoreState): Promise<WidgetPinnedNote | nu
   }
 }
 
+// ---------------------------------------------------------------------------
+// Today widget
+// ---------------------------------------------------------------------------
+
+/** First sightings of each vault's tasks (widget-today.ts), kept in
+ *  Preferences like the widget pin: the creation order must outlive the app. */
+const LEDGER_KEY = 'zn-mobile-widget-task-seen-v1'
+const LEDGER_SAVE_MS = 3000
+const SIDE_RESCAN_TICK_MS = 3 * 60_000
+const ACTIVE_MEETINGS_MS = 5 * 60_000
+const VAULT_SETTINGS_MS = 60_000
+
+let ledger: Record<string, TaskLedgerEntry> = {}
+let ledgerLoad: Promise<void> | null = null
+let ledgerSaveTimer = 0
+
+function loadLedger(): Promise<void> {
+  ledgerLoad ??= Preferences.get({ key: LEDGER_KEY })
+    .then(({ value }) => {
+      // Anything recorded while the read was in flight is newer.
+      ledger = { ...parseTaskLedger(value), ...ledger }
+    })
+    .catch(() => {})
+  return ledgerLoad
+}
+
+function saveLedgerSoon(): void {
+  window.clearTimeout(ledgerSaveTimer)
+  ledgerSaveTimer = window.setTimeout(() => {
+    void Preferences.set({ key: LEDGER_KEY, value: JSON.stringify(ledger) }).catch(() => {})
+  }, LEDGER_SAVE_MS)
+}
+
+let activeMeetings: { root: string; from: string; at: number; list: CalendarMeeting[] } | null = null
+
+async function openVaultMeetings(root: string, fromIso: string, toIso: string): Promise<CalendarMeeting[]> {
+  const cached = activeMeetings
+  if (cached && cached.root === root && cached.from === fromIso && Date.now() - cached.at < ACTIVE_MEETINGS_MS) {
+    return cached.list
+  }
+  try {
+    const result = await window.zen.calendarMeetings?.(fromIso, toIso)
+    const list = result?.meetings ?? []
+    activeMeetings = { root, from: fromIso, at: Date.now(), list }
+    return list
+  } catch (err) {
+    console.error('today widget calendar failed', err)
+    return cached?.root === root ? cached.list : []
+  }
+}
+
+let activeDailyNotes: { root: string; at: number; value: { enabled?: boolean; tasksDueOnNoteDate?: boolean } | undefined } | null = null
+
+async function openVaultDailyNotes(root: string): Promise<{ enabled?: boolean; tasksDueOnNoteDate?: boolean } | undefined> {
+  if (activeDailyNotes?.root === root && Date.now() - activeDailyNotes.at < VAULT_SETTINGS_MS) return activeDailyNotes.value
+  try {
+    const value = (await window.zen.getVaultSettings()).dailyNotes
+    activeDailyNotes = { root, at: Date.now(), value }
+    return value
+  } catch {
+    return activeDailyNotes?.root === root ? activeDailyNotes.value : undefined
+  }
+}
+
+/** The open vault the side list was last built around. Reading the other
+ *  vaults waits until one is open and indexed: before that the open vault
+ *  cannot be told apart from the rest, and would be read twice over. */
+let sidesRoot: string | null = null
+
+function refreshSides(force: boolean): void {
+  const s = getShellSnapshot()
+  if (!s.vault || !s.workspaceRestored || !isMobileNoteIndexReady()) return
+  if (s.vault.root !== sidesRoot) {
+    // The vault that was open joins the others, the one opened leaves them.
+    sidesRoot = s.vault.root
+    force = true
+  }
+  refreshWidgetVaults(force, schedule)
+}
+
+function tickedLine(rawText: string): string {
+  return toggleTaskAtIndex(rawText, 0, true)
+}
+
+/**
+ * The Today widget's block: every open task from the open vault (core's
+ * task cache) and from the phone's other vaults (widget-vaults.ts), due
+ * today first and then newest first, and today's and tomorrow's events
+ * from each vault's calendars. A vault's ledger is only saved from a
+ * settled scan: a half-loaded list would forget the tasks it has yet to
+ * reach and date them "now" when they come back.
+ */
+async function buildToday(state: StoreState, now: Date): Promise<WidgetToday | null> {
+  const root = state.vault?.root
+  if (!root) return null
+  const ack = actionsAck
+  try {
+    await loadLedger()
+    const nowMs = now.getTime()
+    const todayIso = toIsoDateLocal(now)
+    const tomorrowIso = toIsoDateLocal(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1))
+    const tasksSnap = getTasksSnapshot()
+    const activeKey = activeWidgetVaultToken() ?? root
+    const activeName = state.vault?.name?.trim() || 'Vault'
+    let ledgerChanged = false
+    const rows: WidgetTodayTask[] = []
+    const vaults: string[] = [activeName]
+
+    const active = todayRowsForVault({
+      vaultKey: activeKey,
+      vaultName: activeName,
+      tasks: tasksSnap.tasks,
+      notes: state.notes,
+      dailyNotes: await openVaultDailyNotes(root),
+      showArchived: tasksSnap.showArchived,
+      ledger: ledger[activeKey],
+      now: nowMs,
+      ticked: (t) => (t.kind === 'file' ? null : tickedLine(t.rawText))
+    })
+    rows.push(...active.rows)
+    // Until the vault list has named the open vault its rows go out under
+    // the store's root, which is not worth a ledger of its own (a remote
+    // workspace has no token and keeps that one).
+    const keyed = activeWidgetVaultToken() !== null || activeVaultStateKey()?.startsWith('remote::') === true
+    if (keyed && tasksSettled && !tasksSnap.loading && active.changed) {
+      ledger[activeKey] = active.entry
+      ledgerChanged = true
+    }
+
+    let ready = tasksSettled
+    const sides = sideWidgetVaults()
+    for (const side of sides) {
+      if (!side.scanned) {
+        ready = false
+        continue
+      }
+      vaults.push(side.name)
+      const out = todayRowsForVault({
+        vaultKey: side.token,
+        vaultName: side.name,
+        tasks: side.tasks,
+        notes: side.notes,
+        dailyNotes: side.dailyNotes,
+        showArchived: tasksSnap.showArchived,
+        ledger: ledger[side.token],
+        now: nowMs,
+        ticked: (t) => (sideTaskTickable(t) ? tickedLine(t.rawText) : null)
+      })
+      rows.push(...out.rows)
+      if (out.changed) {
+        ledger[side.token] = out.entry
+        ledgerChanged = true
+      }
+    }
+    if (ledgerChanged) saveLedgerSoon()
+
+    const from = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    const to = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2)
+    const fromIso = from.toISOString(), toIso = to.toISOString()
+    const byVault = [{ vaultName: activeName, meetings: await openVaultMeetings(root, fromIso, toIso) }]
+    for (const side of sides) {
+      if (side.scanned) byVault.push({ vaultName: side.name, meetings: await sideVaultMeetings(side.token, fromIso, toIso) })
+    }
+
+    return {
+      tasks: capTodayTasks(rows, todayIso, tomorrowIso),
+      taskCount: rows.length,
+      events: selectTodayEvents(byVault, from.getTime(), to.getTime()),
+      vaults,
+      overdueCount: rows.filter((r) => r.due !== null && r.due < todayIso).length,
+      ready,
+      actionsAck: ack
+    }
+  } catch (err) {
+    console.error('today widget data failed', err)
+    return null
+  }
+}
+
 async function buildSnapshot(state: StoreState, now: Date): Promise<Omit<WidgetSnapshot, 'generatedAt'>> {
   const style = getComputedStyle(document.documentElement)
   const today = getTodayTasks(now)
@@ -155,7 +363,8 @@ async function buildSnapshot(state: StoreState, now: Date): Promise<Omit<WidgetS
     taskCounts: counts,
     tasksReady: tasksSettled,
     calendar: await buildCalendar(state, now),
-    pinnedNote: await buildPinnedNote(state)
+    pinnedNote: await buildPinnedNote(state),
+    today: await buildToday(state, now)
   }
 }
 
@@ -232,19 +441,27 @@ async function applyWidgetActions(): Promise<void> {
   actionsWanted = false
   try {
     const actions = parseWidgetActions((await ZenWidgets.readActions()).actions)
+    // The Today widget names vaults by switcher token: the list says which
+    // one is open now and which are the other vaults it can write to.
+    const activeToken = actions.some((a) => a.at > actionsAck && a.vaultKey !== root)
+      ? await currentWidgetVaultToken()
+      : activeWidgetVaultToken()
     let ack = actionsAck
     let blocked = false
     for (const action of actions) {
       if (action.at <= actionsAck) continue
-      if (action.vaultKey === root) {
-        const result = await setTaskChecked(action.id, seenLine(action), action.checked)
-        if (result === 'retry') {
-          blocked = true
-          break
-        }
-        if (result === 'stale') {
-          console.warn('[zen] a widget tick no longer matches its note; left alone:', action.path)
-        }
+      let result: string | null = null
+      if (action.vaultKey === root || (activeToken !== null && action.vaultKey === activeToken)) {
+        result = await setTaskChecked(action.id, seenLine(action), action.checked)
+      } else if (isSideWidgetVault(action.vaultKey)) {
+        result = await applySideTick(action, schedule)
+      }
+      if (result === 'retry') {
+        blocked = true
+        break
+      }
+      if (result === 'stale') {
+        console.warn('[zen] a widget tick no longer matches its note; left alone:', action.path)
       }
       ack = Math.max(ack, action.at)
     }
@@ -309,6 +526,7 @@ export function installWidgetPublisher(): () => void {
     // Store subscriptions can fire synchronously when refreshTasks starts.
     shell = nextShell; tasks = nextTasks
     reconcileTasks(nextShell, previousShell, nextTasks, previousTasks)
+    refreshSides(false)
     void applyWidgetActions()
     schedule()
   }
@@ -330,9 +548,16 @@ export function installWidgetPublisher(): () => void {
     }
     actionsWanted = true
     actionsRetries = 0
+    refreshSides(true)
     void applyWidgetActions()
   })
+  // Other vaults change from other devices too; while the app is open they
+  // are read again every few minutes (only those due, so this is cheap).
+  const rescanTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible') refreshSides(false)
+  }, SIDE_RESCAN_TICK_MS)
   reconcileTasks(getShellSnapshot(), null, getTasksSnapshot(), null)
+  refreshSides(true)
   void applyWidgetActions()
   schedule()
   return () => {
@@ -341,6 +566,7 @@ export function installWidgetPublisher(): () => void {
     unsubWidgetNote()
     void appState.then((handle) => handle.remove()).catch(() => {})
     window.clearTimeout(timer)
+    window.clearInterval(rescanTimer)
     timer = 0
   }
 }
