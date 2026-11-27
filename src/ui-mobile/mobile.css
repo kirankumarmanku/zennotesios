@@ -2024,6 +2024,14 @@
   min-height: 44px;
 }
 
+/* A day's note in the Calendar opens in a card over the Calendar sheet
+   (z 47), and its keyboard row sat under the sheet at z 41, so typing there
+   had no formatting row. While a day card is up the row stacks above both
+   the sheet and the card (z 85); the docked card sits at the top, clear of it. */
+.zn-mobile:has([data-calendar-day-card]) .zn-editor-toolbar {
+  z-index: 86;
+}
+
 /* No hover on a phone: a meeting without a note says "+ Note" quietly. */
 .zn-mobile.zn-phone [data-home-kind='meeting'] > span:last-child {
   opacity: 0.6;

@@ -37,9 +37,11 @@ describe('Home opens on the day on a phone too', () => {
 
   it("keeps today's note card inside the half of the screen the keyboard leaves", () => {
     assert.match(css, /\[data-home-day-note\] \.zn-inline-note \{[^}]*max-height: min\(42vh, 20rem\)/)
+    // The Calendar day card's keyboard row stacks above the sheet and the card.
+    assert.match(css, /\.zn-mobile:has\(\[data-calendar-day-card\]\) \.zn-editor-toolbar \{[^}]*z-index: 86/)
   })
 
   it("vendors a core that writes today's note on Home and a day's note in the Calendar", () => {
-    assert.match(JSON.stringify(core), /2\.93\.0-core\.hebd79bdffc0430df/)
+    assert.match(JSON.stringify(core), /2\.93\.0-core\.hd3ac1a44fbe61659/)
   })
 })
