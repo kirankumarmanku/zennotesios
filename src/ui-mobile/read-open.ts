@@ -61,6 +61,9 @@ const READ_CARDS = '[data-kanban-task-id]'
  *  keyboard (the Android check of 2.81.0); a board card's Open as page
  *  already opens to read. */
 const READ_PAGE_BUTTONS = 'tr.group\\/row button[title^="Open page"]'
+/** Home's "Write today's note" (core 2.93.0-core.hebd79bdffc0430df): it starts today's note in its
+ *  card and puts the caret in it to type, so the keyboard comes up. */
+const WRITE_HERE_BUTTONS = '[data-home-day-start]'
 
 function isEditor(el: Element): boolean {
   return el.closest('.cm-editor') !== null
@@ -72,6 +75,7 @@ function opensToRead(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false
   if (target.closest(READ_CARDS)) return true
   if (target.closest(READ_PAGE_BUTTONS)) return true
+  if (target.closest(WRITE_HERE_BUTTONS)) return false
   const row = target.closest(READ_ROWS)
   if (!row) return false
   const control = target.closest(ROW_CONTROLS)

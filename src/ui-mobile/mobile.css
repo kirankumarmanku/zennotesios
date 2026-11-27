@@ -2014,6 +2014,16 @@
   min-height: 44px;
 }
 
+/* Today's note is written right on Home (core 2.93.0-core.hebd79bdffc0430df). With the keyboard up a
+   phone has half its height left, so the card scrolls inside that half. */
+.zn-mobile.zn-phone [data-home-day-note] .zn-inline-note {
+  max-height: min(42vh, 20rem);
+}
+
+.zn-mobile.zn-phone [data-home-day-start] {
+  min-height: 44px;
+}
+
 /* No hover on a phone: a meeting without a note says "+ Note" quietly. */
 .zn-mobile.zn-phone [data-home-kind='meeting'] > span:last-child {
   opacity: 0.6;

@@ -4,6 +4,7 @@ import { describe, it } from 'node:test'
 
 const css = readFileSync(new URL('./mobile.css', import.meta.url), 'utf8')
 const gestures = readFileSync(new URL('./note-row-gestures.ts', import.meta.url), 'utf8')
+const readOpen = readFileSync(new URL('./read-open.ts', import.meta.url), 'utf8')
 const core = JSON.parse(readFileSync(new URL('../../vendor/zennotes/manifest.json', import.meta.url), 'utf8')) as unknown
 
 describe('Home opens on the day on a phone too', () => {
@@ -26,7 +27,19 @@ describe('Home opens on the day on a phone too', () => {
     assert.ok(stamped >= 0 && kind > stamped && guess > kind)
   })
 
-  it('vendors a core with the day on Home', () => {
-    assert.match(JSON.stringify(core), /2\.93\.0-core\.h4d10323ecda30a7f/)
+  it("lets the keyboard come up for Home's Write today's note", () => {
+    const opens = readOpen.slice(readOpen.indexOf('function opensToRead'), readOpen.indexOf('/** A tap on a menu row'))
+    assert.match(readOpen, /const WRITE_HERE_BUTTONS = '\[data-home-day-start\]'/)
+    // Before the Home row rule, which would hold the keyboard down.
+    const writeHere = opens.indexOf('if (target.closest(WRITE_HERE_BUTTONS)) return false')
+    assert.ok(writeHere >= 0 && writeHere < opens.indexOf('target.closest(READ_ROWS)'))
+  })
+
+  it("keeps today's note card inside the half of the screen the keyboard leaves", () => {
+    assert.match(css, /\[data-home-day-note\] \.zn-inline-note \{[^}]*max-height: min\(42vh, 20rem\)/)
+  })
+
+  it("vendors a core that writes today's note on Home and a day's note in the Calendar", () => {
+    assert.match(JSON.stringify(core), /2\.93\.0-core\.hebd79bdffc0430df/)
   })
 })
