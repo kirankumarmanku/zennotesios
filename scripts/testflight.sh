@@ -10,7 +10,9 @@
 #   ASC_KEY_ID=XXXXXXXXXX ASC_ISSUER_ID=xxxxxxxx-xxxx-... ./scripts/testflight.sh
 # ZOTLY_SKIP_UPLOAD=1 builds and checks the .ipa without uploading it.
 #
-# The build number is the git commit count, so every upload has a unique, increasing number.
+# BUILD_NUMBER sets the build number. The TestFlight workflow passes 1000 plus its run number.
+# Without it the number is the git commit count, which is lower than any workflow build since
+# run 1, so App Store Connect may refuse a local upload unless BUILD_NUMBER is set higher.
 set -euo pipefail
 
 : "${ASC_KEY_ID:?Set ASC_KEY_ID to the App Store Connect key ID}"
@@ -31,7 +33,7 @@ EXPORT_DIR="$BUILD_DIR/export"
 EXPORT_OPTS="$ROOT/scripts/ExportOptions.plist"
 APP_GROUP="group.com.kirankumarmanku.ZotlyiOS"
 
-BUILD_NUMBER="$(git -C "$ROOT" rev-list --count HEAD)"
+BUILD_NUMBER="${BUILD_NUMBER:-$(git -C "$ROOT" rev-list --count HEAD)}"
 echo "==> Build number: $BUILD_NUMBER"
 
 rm -rf "$BUILD_DIR"

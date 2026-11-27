@@ -43,10 +43,7 @@ jobs:
           fi
           echo "All secrets and variables are present."
 
-      # Full history: the build number is the commit count.
       - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
 
       - uses: actions/setup-node@v5
         with:
@@ -105,11 +102,14 @@ jobs:
           echo "$ASC_KEY_P8_BASE64" | base64 --decode \
             > "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
 
+      # The build number is 1000 plus this workflow's run number, so every run gets a new,
+      # higher number, whichever branch or commit it builds. Builds up to 415 were numbered by
+      # commit count.
       - name: Build, archive, export and upload
         env:
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
-        run: bash scripts/testflight.sh
+        run: BUILD_NUMBER="$((1000 + GITHUB_RUN_NUMBER))" bash scripts/testflight.sh
 
       - name: Clean up secrets from the runner
         if: always()
