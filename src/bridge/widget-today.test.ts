@@ -12,6 +12,7 @@ import {
   parseTaskLedger,
   selectTodayEvents,
   stampTaskCreation,
+  tickNoteBody,
   todayRowsForVault,
   type StampInput,
   type TodayTaskSource,
@@ -294,4 +295,23 @@ test('composeToday gives the same block whichever vault is open', () => {
   assert.equal(workOpen.taskCount, 4)
   assert.equal(workOpen.overdueCount, 1)
   assert.equal(workOpen.events.length, 1)
+})
+
+test('tickNoteBody ticks a line, and rolls a repeating task on as core does', () => {
+  const plain = tickNoteBody('# N\n- [ ] a\r\n- [ ] b', { line: 1, seen: '- [ ] a', wanted: '- [x] a', checked: true }, { today: '2026-11-28' })
+  assert.deepEqual(plain, { body: '# N\n- [x] a\r\n- [ ] b' })
+  const repeat = tickNoteBody(
+    '- [ ] water plants due:2026-11-28 @repeat:weekly',
+    { line: 0, seen: '- [ ] water plants due:2026-11-28 @repeat:weekly', wanted: '- [x] water plants due:2026-11-28 @repeat:weekly', checked: true },
+    { today: '2026-11-28' }
+  )
+  assert.ok(typeof repeat === 'object')
+  const lines = repeat.body.split('\n')
+  assert.equal(lines.length, 2)
+  assert.match(lines[0]!, /^- \[ \] water plants due:2026-12-05 @repeat:weekly$/)
+  assert.match(lines[1]!, /^- \[x\] water plants due:2026-11-28$/)
+  assert.equal(
+    tickNoteBody('- [x] a', { line: 0, seen: '- [ ] a', wanted: '- [x] a', checked: true }, { today: '2026-11-28' }),
+    'unchanged'
+  )
 })

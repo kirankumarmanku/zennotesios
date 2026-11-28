@@ -21,7 +21,7 @@ import { PortableVault } from '@zennotes/portable-vault/vault'
 import type { CalendarMeeting } from '@zennotes/bridge-contract/calendar'
 import type { VaultTask } from '@zennotes/bridge-contract/tasks'
 import type { NoteMeta } from '@zennotes/bridge-contract/ipc'
-import { repeatRuleOfLine } from '@zennotes/shared-domain/task-recurrence'
+import { toIsoDateLocal } from '@zennotes/shared-domain/tasks'
 import {
   ICLOUD_VAULT_ROOT_PREFIX,
   VAULT_ROOT_PREFIX,
@@ -33,7 +33,7 @@ import {
 import { icloudStatus } from './icloud'
 import { NativeFs } from './native-fs'
 import { seenLine, type WidgetAction } from './widget-calendar'
-import { locateTick } from './widget-today'
+import { dailyNoteDue, tickNoteBody } from './widget-today'
 
 /** A side vault is read again at most this often while the app is open. */
 const RESCAN_MS = 3 * 60_000
@@ -260,11 +260,11 @@ export async function sideVaultMeetings(token: string, fromIso: string, toIso: s
   }
 }
 
-/** Whether a side vault's task can be ticked from the widget: an inline
- *  task without a repeat rule (core's toggle writes the next occurrence of
- *  a repeating one, which only the open vault's writer does). */
-export function sideTaskTickable(task: Pick<VaultTask, 'kind' | 'rawText'>): boolean {
-  return task.kind !== 'file' && !repeatRuleOfLine(task.rawText)
+/** Whether a side vault's task can be ticked from the widget: any inline
+ *  task, repeating ones included, as in the open vault; a file task's
+ *  state lives in its frontmatter, which only the app writes. */
+export function sideTaskTickable(task: Pick<VaultTask, 'kind'>): boolean {
+  return task.kind !== 'file'
 }
 
 export type SideTickResult = 'applied' | 'unchanged' | 'stale' | 'retry'
@@ -285,14 +285,19 @@ export async function applySideTick(action: WidgetAction, onChange: () => void):
     }
     const body = await side.vault.fs.readTextOrNull(action.path)
     if (body === null) return 'stale'
-    const lines = body.split('\n')
-    const seen = seenLine(action)
-    const wanted = action.checked ? action.toggled : action.raw
-    const found = locateTick(lines, action.line, seen, wanted)
-    if (found === 'unchanged' || found === 'stale') return found
-    const cr = lines[found.index]!.endsWith('\r') ? '\r' : ''
-    lines[found.index] = wanted + cr
-    await side.vault.fs.writeText(action.path, lines.join('\n'))
+    // The due date the row showed when the line carries none, which a
+    // repeating task's next occurrence counts from (core does the same).
+    const task = side.tasks.find((t) => t.id === action.id)
+    const fallbackDue = task
+      ? (task.dueInferred ? task.due : dailyNoteDue(task.noteTitle, task.noteFolder, side.dailyNotes)) ?? undefined
+      : undefined
+    const result = tickNoteBody(
+      body,
+      { line: action.line, seen: seenLine(action), wanted: action.checked ? action.toggled : action.raw, checked: action.checked },
+      { today: toIsoDateLocal(new Date()), ...(fallbackDue ? { fallbackDue } : {}) }
+    )
+    if (result === 'unchanged' || result === 'stale') return result
+    await side.vault.fs.writeText(action.path, result.body)
     side.writes += 1
     side.stale = true
     side.scannedAt = 0

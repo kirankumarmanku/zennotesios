@@ -22,6 +22,8 @@
  * and calendars is widget-vaults.ts, the publish is widgets.ts.
  */
 
+import { completeRecurringTaskAtLine, repeatRuleOfLine } from '@zennotes/shared-domain/task-recurrence'
+
 /** Rows the snapshot carries. The large widget shows about eight; the rest
  *  leave room for tomorrow's tasks to move up at midnight and for ticks. */
 export const WIDGET_TODAY_MAX_TASKS = 40
@@ -486,6 +488,34 @@ export function locateTick(
   if (matches.length === 1) return { index: matches[0]! }
   if (matches.length === 0 && wantedElsewhere) return 'unchanged'
   return 'stale'
+}
+
+/**
+ * A widget tick applied to a note's text in a vault that is not open, as
+ * core applies one in the open vault: ticking a repeating task writes its
+ * next occurrence above it and keeps the ticked line as its record
+ * (shared-domain's completeRecurringTaskAtLine, the one core uses), and
+ * any other task's line becomes the one the widget asked for. `fallbackDue`
+ * is the due date the task shows when none is written on its line.
+ */
+export function tickNoteBody(
+  body: string,
+  tick: { line: number; seen: string; wanted: string; checked: boolean },
+  opts: { today: string; fallbackDue?: string }
+): { body: string } | 'unchanged' | 'stale' {
+  const lines = body.split('\n')
+  const found = locateTick(lines, tick.line, tick.seen, tick.wanted)
+  if (found === 'unchanged' || found === 'stale') return found
+  if (tick.checked && repeatRuleOfLine(tick.seen)) {
+    const done = completeRecurringTaskAtLine(body, found.index, {
+      today: opts.today,
+      ...(opts.fallbackDue ? { fallbackDue: opts.fallbackDue } : {})
+    })
+    if (done) return { body: done.body }
+  }
+  const cr = lines[found.index]!.endsWith('\r') ? '\r' : ''
+  lines[found.index] = tick.wanted + cr
+  return { body: lines.join('\n') }
 }
 
 // ---------------------------------------------------------------------------
