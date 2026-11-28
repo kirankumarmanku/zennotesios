@@ -12,9 +12,9 @@
  * straight to the file so the open vault's change events never fire for a
  * note that is not in it.
  *
- * Folders picked in the Files app (external tier) are left out: their
- * access lasts only while their bookmark is open, which belongs to the
- * vault switcher. A remote workspace has no files here to read.
+ * Folders picked in the Files app are read too: resolving a folder's
+ * bookmark opens it for the session, as the switcher does. A remote
+ * workspace has no files here to read.
  */
 import { calendarVaultKey, mobileCalendarMeetings } from '@zennotes/portable-vault/calendar-feeds'
 import { PortableVault } from '@zennotes/portable-vault/vault'
@@ -31,6 +31,7 @@ import {
   type MobileVaultEntry
 } from './mobile-bridge'
 import { icloudStatus } from './icloud'
+import { EXTERNAL_VAULT_ROOT_PREFIX, resolveListedExternalVault } from './folder-picker'
 import { NativeFs } from './native-fs'
 import { seenLine, type WidgetAction } from './widget-calendar'
 import { dailyNoteDue, tickNoteBody } from './widget-today'
@@ -77,13 +78,18 @@ let listedKey: string | null | undefined = undefined
 let listedAt = 0
 let listing: Promise<void> | null = null
 
-/** A switcher token for a vault this module may read: on-device or iCloud. */
+/** A switcher token for a vault this module may read: on-device, iCloud or
+ *  a folder picked in the Files app. */
 export function isReadableVaultToken(token: string): boolean {
-  return token.startsWith(VAULT_ROOT_PREFIX) || token.startsWith(ICLOUD_VAULT_ROOT_PREFIX)
+  return (
+    token.startsWith(VAULT_ROOT_PREFIX) ||
+    token.startsWith(ICLOUD_VAULT_ROOT_PREFIX) ||
+    token.startsWith(EXTERNAL_VAULT_ROOT_PREFIX)
+  )
 }
 
 /** The open vault's switcher token, as of the last listing; null for a
- *  remote workspace or a Files-app folder. */
+ *  remote workspace. */
 export function activeWidgetVaultToken(): string | null {
   return activeToken
 }
@@ -116,12 +122,19 @@ export async function currentWidgetVaultToken(): Promise<string | null> {
   return activeToken
 }
 
-async function sideFs(entry: MobileVaultEntry): Promise<NativeFs | null> {
-  if (entry.tier === 'local') return new NativeFs(entry.name)
+/** The vault's files, under the name the switcher opens it by (its
+ *  calendar choice is kept under that name). */
+async function sideFs(entry: MobileVaultEntry): Promise<{ fs: NativeFs; name: string } | null> {
+  if (entry.tier === 'local') return { fs: new NativeFs(entry.name), name: entry.name }
+  if (entry.tier === 'external') {
+    // Its bookmark opens the folder for this session, as the switcher does.
+    const folder = await resolveListedExternalVault(entry.root).catch(() => null)
+    return folder ? { fs: new NativeFs(folder.name, folder.url), name: folder.name } : null
+  }
   if (entry.tier !== 'icloud') return null
   const status = await icloudStatus().catch(() => null)
   if (!status?.available || !status.rootUrl) return null
-  return new NativeFs(entry.name, `${status.rootUrl}/${encodeURIComponent(entry.name)}`)
+  return { fs: new NativeFs(entry.name, `${status.rootUrl}/${encodeURIComponent(entry.name)}`), name: entry.name }
 }
 
 async function listVaults(force: boolean): Promise<void> {
@@ -160,12 +173,12 @@ async function listVaults(force: boolean): Promise<void> {
             }
             continue
           }
-          const fs = await sideFs(entry)
-          if (!fs) continue
+          const files = await sideFs(entry)
+          if (!files) continue
           sides.set(entry.root, {
             token: entry.root,
             name,
-            vault: new PortableVault(entry.name, fs),
+            vault: new PortableVault(files.name, files.fs),
             active: isCurrent,
             writes: 0,
             scanned: false,

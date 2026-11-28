@@ -41,9 +41,13 @@ test('task carries the VaultTask id; the path is explicit or derived from the id
     parseWidgetLink('zennotes://task?id=a.md%230&vault=zn%3A%2F%2Fvaults%2FPersonal'),
     { kind: 'task', id: 'a.md#0', path: 'a.md', vault: 'zn://vaults/Personal' }
   )
-  // Anything but a local or iCloud token is ignored, not followed.
+  // A Files-app folder's token is followed too; anything else is ignored.
   assert.deepEqual(
     parseWidgetLink('zennotes://task?id=a.md%230&vault=zn%3A%2F%2Fexternal-vaults%2Fx'),
+    { kind: 'task', id: 'a.md#0', path: 'a.md', vault: 'zn://external-vaults/x' }
+  )
+  assert.deepEqual(
+    parseWidgetLink('zennotes://task?id=a.md%230&vault=zn%3A%2F%2Fremote%2Fx'),
     { kind: 'task', id: 'a.md#0', path: 'a.md' }
   )
   assert.deepEqual(

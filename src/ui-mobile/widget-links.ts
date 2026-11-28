@@ -50,7 +50,9 @@ export function isVaultToken(value: string | null): value is string {
     ? value.slice('zn://vaults/'.length)
     : value.startsWith('zn://icloud-vaults/')
       ? value.slice('zn://icloud-vaults/'.length)
-      : ''
+      : value.startsWith('zn://external-vaults/')
+        ? value.slice('zn://external-vaults/'.length)
+        : ''
   return name !== '' && !name.includes('/') && name !== '.' && name !== '..'
 }
 

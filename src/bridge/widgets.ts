@@ -53,10 +53,12 @@ import {
 } from './widget-snapshot'
 import { parseWidgetActions, seenLine, type WidgetCalendar } from './widget-calendar'
 import {
+  capTodayTasks,
   composeToday,
   parseTaskLedger,
   todayRowsForVault,
   type TaskLedgerEntry,
+  type TodayMeetingSource,
   type TodayVaultPart,
   type WidgetToday
 } from './widget-today'
@@ -268,6 +270,70 @@ interface CachedPart extends TodayVaultPart {
 }
 const todayParts = new Map<string, CachedPart>()
 
+/** The shares outlive the app too, so a cold start shows every vault at
+ *  once, as of the last time each was read, while the vaults the app is not
+ *  in are read again. Each keeps only the rows the block can show. */
+const PARTS_KEY = 'zn-mobile-widget-today-parts-v1'
+let partsLoad: Promise<void> | null = null
+let partsSaveTimer = 0
+let partsSaved = ''
+
+function isCachedPart(value: unknown): value is CachedPart {
+  if (!value || typeof value !== 'object') return false
+  const p = value as Record<string, unknown>
+  return (
+    typeof p.token === 'string' &&
+    typeof p.name === 'string' &&
+    Array.isArray(p.rows) &&
+    Array.isArray(p.meetings) &&
+    typeof p.ack === 'number' &&
+    (p.count === undefined || typeof p.count === 'number')
+  )
+}
+
+function loadParts(): Promise<void> {
+  partsLoad ??= Preferences.get({ key: PARTS_KEY })
+    .then(({ value }) => {
+      if (!value) return
+      const stored = JSON.parse(value) as unknown
+      if (!Array.isArray(stored)) return
+      // A share read this session is newer than any stored one.
+      for (const part of stored) if (isCachedPart(part) && !todayParts.has(part.token)) todayParts.set(part.token, part)
+    })
+    .catch(() => {})
+  return partsLoad
+}
+
+function savePartsSoon(): void {
+  window.clearTimeout(partsSaveTimer)
+  partsSaveTimer = window.setTimeout(() => {
+    const value = JSON.stringify([...todayParts.values()])
+    if (value === partsSaved) return
+    partsSaved = value
+    void Preferences.set({ key: PARTS_KEY, value }).catch(() => {})
+  }, LEDGER_SAVE_MS)
+}
+
+/** What the block keeps of a vault's read: the rows it can show, and the
+ *  meetings with only the fields the widget draws. */
+function partOf(
+  token: string,
+  name: string,
+  rows: TodayVaultPart['rows'],
+  meetings: readonly TodayMeetingSource[],
+  span: { todayIso: string; tomorrowIso: string },
+  ack: number
+): CachedPart {
+  return {
+    token,
+    name,
+    rows: capTodayTasks(rows, span.todayIso, span.tomorrowIso),
+    count: rows.length,
+    meetings: meetings.map(({ key, title, start, end, allDay }) => ({ key, title, start, end, allDay })),
+    ack
+  }
+}
+
 /** The last block built with every vault fresh, kept for a cold start
  *  (nothing is cached yet then, and the widget already shows this). */
 const TODAY_KEY = 'zn-mobile-widget-today-v1'
@@ -309,7 +375,7 @@ async function buildToday(state: StoreState, now: Date): Promise<WidgetToday | n
   if (!root) return null
   const ack = actionsAck
   try {
-    await Promise.all([loadLedger(), loadLastToday()])
+    await Promise.all([loadLedger(), loadLastToday(), loadParts()])
     // Until the vaults are listed under the vault now open, which token is
     // whose is not known: rows would go out under the old vault's name.
     if (!widgetVaultsListed()) return lastToday
@@ -329,6 +395,7 @@ async function buildToday(state: StoreState, now: Date): Promise<WidgetToday | n
     let fresh = true
     let missing = false
     let ledgerChanged = false
+    let partsChanged = false
     const fallBack = (token: string, name: string): void => {
       fresh = false
       const cached = todayParts.get(token)
@@ -350,14 +417,9 @@ async function buildToday(state: StoreState, now: Date): Promise<WidgetToday | n
         now: nowMs,
         ticked: (t) => (t.kind === 'file' ? null : tickedLine(t.rawText))
       })
-      const part: CachedPart = {
-        token: activeKey,
-        name: activeName,
-        rows: out.rows,
-        meetings: await openVaultMeetings(root, fromIso, toIso),
-        ack
-      }
+      const part = partOf(activeKey, activeName, out.rows, await openVaultMeetings(root, fromIso, toIso), { todayIso, tomorrowIso }, ack)
       todayParts.set(activeKey, part)
+      partsChanged = true
       used.push(part)
       if (out.changed) {
         ledger[activeKey] = out.entry
@@ -383,14 +445,9 @@ async function buildToday(state: StoreState, now: Date): Promise<WidgetToday | n
         now: nowMs,
         ticked: (t) => (sideTaskTickable(t) ? tickedLine(t.rawText) : null)
       })
-      const part: CachedPart = {
-        token: side.token,
-        name: side.name,
-        rows: out.rows,
-        meetings: await sideVaultMeetings(side.token, fromIso, toIso),
-        ack
-      }
+      const part = partOf(side.token, side.name, out.rows, await sideVaultMeetings(side.token, fromIso, toIso), { todayIso, tomorrowIso }, ack)
       todayParts.set(side.token, part)
+      partsChanged = true
       used.push(part)
       if (out.changed) {
         ledger[side.token] = out.entry
@@ -399,7 +456,12 @@ async function buildToday(state: StoreState, now: Date): Promise<WidgetToday | n
     }
     if (ledgerChanged) saveLedgerSoon()
     const listed = new Set([activeKey, ...sides.map((s) => s.token)])
-    for (const token of [...todayParts.keys()]) if (!listed.has(token)) todayParts.delete(token)
+    for (const token of [...todayParts.keys()]) {
+      if (listed.has(token)) continue
+      todayParts.delete(token)
+      partsChanged = true
+    }
+    if (partsChanged) savePartsSoon()
 
     if (missing && lastToday) return lastToday
     const block = composeToday(

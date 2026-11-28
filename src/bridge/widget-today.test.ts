@@ -315,3 +315,16 @@ test('tickNoteBody ticks a line, and rolls a repeating task on as core does', ()
     'unchanged'
   )
 })
+
+test('composeToday counts a kept share by its full count', () => {
+  const span = { todayIso: '2026-11-28', tomorrowIso: '2026-11-29', from: 0, to: 1 }
+  const block = composeToday(
+    [
+      { token: 'zn://vaults/A', name: 'A', rows: [row({ id: 'a' })], count: 57, meetings: [] },
+      { token: 'zn://vaults/B', name: 'B', rows: [row({ id: 'b', vaultKey: 'zn://vaults/B' })], meetings: [] }
+    ],
+    span,
+    { ready: true, actionsAck: 0 }
+  )
+  assert.equal(block.taskCount, 58)
+})

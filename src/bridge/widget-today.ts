@@ -434,6 +434,9 @@ export interface TodayVaultPart {
   token: string
   name: string
   rows: readonly WidgetTodayTask[]
+  /** Every open task in the vault, when `rows` were cut to the ones the
+   *  block can show (capTodayTasks keeps all a merged cut needs). */
+  count?: number
   meetings: readonly TodayMeetingSource[]
 }
 
@@ -450,7 +453,7 @@ export function composeToday(
   const rows = ordered.flatMap((p) => p.rows)
   return {
     tasks: capTodayTasks(rows, span.todayIso, span.tomorrowIso),
-    taskCount: rows.length,
+    taskCount: ordered.reduce((n, p) => n + (p.count ?? p.rows.length), 0),
     events: selectTodayEvents(
       ordered.map((p) => ({ vaultName: p.name, meetings: p.meetings })),
       span.from,

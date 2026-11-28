@@ -255,6 +255,16 @@ export async function selectExternalVault(
   return { url: resolved.url, name: resolved.name }
 }
 
+/** Resolves the listed folder a root token names without making it the
+ *  current vault: for reading it while another vault is open (the Today
+ *  widget, widget-vaults.ts). Opens its security scope for this session. */
+export async function resolveListedExternalVault(root: string): Promise<{ url: string; name: string } | null> {
+  const id = idFromRoot(root)
+  const ref = id === null ? undefined : getExternalVaultRefs().find((entry) => entry.id === id)
+  const resolved = ref ? await resolveRef(ref) : null
+  return resolved ? { url: resolved.url, name: resolved.name } : null
+}
+
 /** Drops the folder a root token names from the list, without touching its
  *  files; the other folders and their bookmarks stay as they are. */
 export function forgetExternalVault(root: string): void {
