@@ -76,14 +76,22 @@ public class WidgetBridgePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// The newest widget tap this snapshot says the app applied. The
-    /// Calendar and Today widgets share one log; either block can carry the
-    /// ack (the calendar is null while it could not be built).
+    /// Calendar and Today widgets share one log, so a tap goes only once
+    /// both blocks carry it: the Today block can lag (it keeps a vault's
+    /// last list while the vault is read again after a switch), and the
+    /// tap's mark keeps its row ticked meanwhile. Either block can be
+    /// missing (the calendar is null while it could not be built).
     private static func actionsAck(_ json: String) -> Double {
         guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
         else { return 0 }
-        let calendar = (object["calendar"] as? [String: Any])?["actionsAck"] as? Double ?? 0
-        let today = (object["today"] as? [String: Any])?["actionsAck"] as? Double ?? 0
-        return max(calendar, today)
+        let calendar = (object["calendar"] as? [String: Any])?["actionsAck"] as? Double
+        let today = (object["today"] as? [String: Any])?["actionsAck"] as? Double
+        switch (calendar, today) {
+        case let (c?, t?): return min(c, t)
+        case let (c?, nil): return c
+        case let (nil, t?): return t
+        default: return 0
+        }
     }
 
     /// The Calendar widget's logged taps, oldest first. Reading leaves them

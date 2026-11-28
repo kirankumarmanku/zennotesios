@@ -25,6 +25,7 @@ import { repeatRuleOfLine } from '@zennotes/shared-domain/task-recurrence'
 import {
   ICLOUD_VAULT_ROOT_PREFIX,
   VAULT_ROOT_PREFIX,
+  activeVaultStateKey,
   isCurrentVaultEntry,
   listSwitchableVaults,
   type MobileVaultEntry
@@ -46,6 +47,9 @@ export interface SideVaultView {
   name: string
   /** False until the first scan has finished (or failed). */
   scanned: boolean
+  /** A widget tick was written since the last scan began: the lists below
+   *  predate it. */
+  stale: boolean
   tasks: readonly VaultTask[]
   notes: readonly NoteMeta[]
   dailyNotes: { enabled?: boolean; tasksDueOnNoteDate?: boolean } | undefined
@@ -53,6 +57,11 @@ export interface SideVaultView {
 
 interface SideVault extends SideVaultView {
   vault: PortableVault<NativeFs>
+  /** The open vault keeps its entry (and its last scan) so that switching
+   *  back to the other one finds it read already; it is not rescanned or
+   *  listed as a side while open. */
+  active: boolean
+  writes: number
   scannedAt: number
   scanning: Promise<void> | null
   initialized: boolean
@@ -61,6 +70,10 @@ interface SideVault extends SideVaultView {
 
 const sides = new Map<string, SideVault>()
 let activeToken: string | null = null
+let activeName: string | null = null
+/** The open vault (activeVaultStateKey) the last listing was made under;
+ *  undefined before the first. */
+let listedKey: string | null | undefined = undefined
 let listedAt = 0
 let listing: Promise<void> | null = null
 
@@ -75,12 +88,26 @@ export function activeWidgetVaultToken(): string | null {
   return activeToken
 }
 
+/** The open vault's name as the Vaults sheet shows it (the same name its
+ *  rows carry when another vault is open). */
+export function activeWidgetVaultName(): string | null {
+  return activeName
+}
+
+/** Whether the last listing was made with the vault that is open now: after
+ *  a switch, until it is listed again, the open vault's token and the side
+ *  list still describe the vault that was open before. */
+export function widgetVaultsListed(): boolean {
+  return listedKey !== undefined && listedKey === activeVaultStateKey()
+}
+
 export function sideWidgetVaults(): SideVaultView[] {
-  return [...sides.values()]
+  return [...sides.values()].filter((s) => !s.active)
 }
 
 export function isSideWidgetVault(token: string): boolean {
-  return sides.has(token)
+  const side = sides.get(token)
+  return side !== undefined && !side.active
 }
 
 /** The open vault's token, listed fresh: for a link that must switch. */
@@ -98,47 +125,69 @@ async function sideFs(entry: MobileVaultEntry): Promise<NativeFs | null> {
 }
 
 async function listVaults(force: boolean): Promise<void> {
+  // One listing at a time; one that ends listed under a vault no longer
+  // open is redone by the next call (every store change makes one).
   if (listing) return listing
-  if (!force && Date.now() - listedAt < LIST_MS) return
+  if (!force && widgetVaultsListed() && Date.now() - listedAt < LIST_MS) return
   listing = (async () => {
     try {
-      const entries = await listSwitchableVaults()
-      const seen = new Set<string>()
-      let current: string | null = null
-      for (const entry of entries) {
-        if (!isReadableVaultToken(entry.root)) continue
-        if (isCurrentVaultEntry(entry)) {
-          current = entry.root
-          continue
+      // A switch that lands while the folders are read leaves the list
+      // describing the old vault; read it again then (a few times at most).
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const under = activeVaultStateKey()
+        const entries = await listSwitchableVaults()
+        const seen = new Set<string>()
+        let current: string | null = null
+        let currentName: string | null = null
+        for (const entry of entries) {
+          if (!isReadableVaultToken(entry.root)) continue
+          const name = entry.displayName?.trim() || entry.name
+          const isCurrent = isCurrentVaultEntry(entry)
+          if (isCurrent) {
+            current = entry.root
+            currentName = name
+          }
+          seen.add(entry.root)
+          const known = sides.get(entry.root)
+          if (known) {
+            known.name = name
+            if (known.active !== isCurrent) {
+              // Its last scan predates the time it was open: read it again
+              // before trusting it.
+              known.active = isCurrent
+              known.writes += 1
+              known.stale = true
+            }
+            continue
+          }
+          const fs = await sideFs(entry)
+          if (!fs) continue
+          sides.set(entry.root, {
+            token: entry.root,
+            name,
+            vault: new PortableVault(entry.name, fs),
+            active: isCurrent,
+            writes: 0,
+            scanned: false,
+            stale: false,
+            scannedAt: 0,
+            scanning: null,
+            initialized: false,
+            tasks: [],
+            notes: [],
+            dailyNotes: undefined,
+            meetings: null
+          })
         }
-        seen.add(entry.root)
-        const name = entry.displayName?.trim() || entry.name
-        const known = sides.get(entry.root)
-        if (known) {
-          known.name = name
-          continue
-        }
-        const fs = await sideFs(entry)
-        if (!fs) continue
-        sides.set(entry.root, {
-          token: entry.root,
-          name,
-          vault: new PortableVault(entry.name, fs),
-          scanned: false,
-          scannedAt: 0,
-          scanning: null,
-          initialized: false,
-          tasks: [],
-          notes: [],
-          dailyNotes: undefined,
-          meetings: null
-        })
+        // A deleted vault goes; one listed again later starts from a scan.
+        for (const token of [...sides.keys()]) if (!seen.has(token)) sides.delete(token)
+        if (activeVaultStateKey() !== under) continue
+        activeToken = current
+        activeName = currentName
+        listedKey = under
+        listedAt = Date.now()
+        break
       }
-      activeToken = current
-      // The vault just opened, or one deleted: its side copy goes. Opened
-      // again later as a side vault, it starts from a fresh scan.
-      for (const token of [...sides.keys()]) if (!seen.has(token)) sides.delete(token)
-      listedAt = Date.now()
     } catch (err) {
       console.error('widget vault list failed', err)
     } finally {
@@ -149,6 +198,7 @@ async function listVaults(force: boolean): Promise<void> {
 }
 
 async function scan(side: SideVault): Promise<void> {
+  const writes = side.writes
   try {
     if (!side.initialized) {
       await side.vault.fs.init()
@@ -167,6 +217,7 @@ async function scan(side: SideVault): Promise<void> {
   } finally {
     side.scanned = true
     side.scannedAt = Date.now()
+    if (side.writes === writes) side.stale = false
   }
 }
 
@@ -176,10 +227,14 @@ async function scan(side: SideVault): Promise<void> {
  * to the foreground). Resolves at once; `onChange` runs after each scan.
  */
 export function refreshWidgetVaults(force: boolean, onChange: () => void): void {
+  const before = `${listedKey}\n${activeToken}`
   void listVaults(force).then(() => {
+    // A switch named the open vault again: publish with the new names even
+    // if no side vault is due a scan.
+    if (`${listedKey}\n${activeToken}` !== before) onChange()
     for (const side of sides.values()) {
-      if (side.scanning) continue
-      if (!force && Date.now() - side.scannedAt < RESCAN_MS) continue
+      if (side.active || side.scanning) continue
+      if (!force && !side.stale && Date.now() - side.scannedAt < RESCAN_MS) continue
       side.scanning = scan(side).finally(() => {
         side.scanning = null
         if (sides.get(side.token) === side) onChange()
@@ -222,7 +277,7 @@ export type SideTickResult = 'applied' | 'unchanged' | 'stale' | 'retry'
  */
 export async function applySideTick(action: WidgetAction, onChange: () => void): Promise<SideTickResult> {
   const side = sides.get(action.vaultKey)
-  if (!side) return 'stale'
+  if (!side || side.active) return 'stale'
   try {
     if (!side.initialized) {
       await side.vault.fs.init()
@@ -238,6 +293,8 @@ export async function applySideTick(action: WidgetAction, onChange: () => void):
     const cr = lines[found.index]!.endsWith('\r') ? '\r' : ''
     lines[found.index] = wanted + cr
     await side.vault.fs.writeText(action.path, lines.join('\n'))
+    side.writes += 1
+    side.stale = true
     side.scannedAt = 0
     refreshWidgetVaults(false, onChange)
     return 'applied'

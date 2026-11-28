@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   capTodayTasks,
+  composeToday,
   createdStamp,
   dailyNoteDue,
   displayContent,
@@ -13,7 +14,8 @@ import {
   stampTaskCreation,
   todayRowsForVault,
   type StampInput,
-  type TodayTaskSource
+  type TodayTaskSource,
+  type WidgetTodayTask
 } from './widget-today.ts'
 
 function task(over: Partial<TodayTaskSource> = {}): TodayTaskSource {
@@ -236,4 +238,60 @@ test('todayRowsForVault builds rows with due days, stamps and ticks', () => {
   assert.equal(again.changed, false)
   assert.equal(again.entry.at, 9_000)
   assert.equal(again.rows[0]!.due, null)
+})
+
+function row(over: Partial<WidgetTodayTask>): WidgetTodayTask {
+  return {
+    id: 'a.md#0',
+    path: 'a.md',
+    vaultKey: 'zn://vaults/A',
+    vaultName: 'A',
+    noteTitle: 'a',
+    content: 'x',
+    due: null,
+    inProgress: false,
+    priority: null,
+    createdAt: 1,
+    line: 0,
+    raw: '- [ ] x',
+    toggled: '- [x] x',
+    ...over
+  }
+}
+
+test('composeToday gives the same block whichever vault is open', () => {
+  const span = {
+    todayIso: '2026-11-28',
+    tomorrowIso: '2026-11-29',
+    from: new Date(2026, 10, 28).getTime(),
+    to: new Date(2026, 10, 30).getTime()
+  }
+  const work = {
+    token: 'zn://vaults/Work',
+    name: 'Work',
+    rows: [
+      row({ id: 'w2', vaultKey: 'zn://vaults/Work', path: 'b.md', line: 3, createdAt: 5 }),
+      row({ id: 'w1', vaultKey: 'zn://vaults/Work', path: 'b.md', line: 1, createdAt: 5 })
+    ],
+    meetings: [{ key: 'm', title: 'Standup', start: new Date(2026, 10, 28, 9).toISOString(), end: new Date(2026, 10, 28, 10).toISOString(), allDay: false }]
+  }
+  const home = {
+    token: 'zn://icloud-vaults/Home',
+    name: 'Home',
+    rows: [
+      row({ id: 'h1', vaultKey: 'zn://icloud-vaults/Home', createdAt: 5 }),
+      row({ id: 'h2', vaultKey: 'zn://icloud-vaults/Home', due: '2026-11-27', createdAt: 1 })
+    ],
+    meetings: [{ key: 'm2', title: 'standup', start: new Date(2026, 10, 28, 9).toISOString(), end: new Date(2026, 10, 28, 10).toISOString(), allDay: false }]
+  }
+  const extra = { ready: true, actionsAck: 7 }
+  const workOpen = composeToday([work, home], span, extra)
+  const homeOpen = composeToday([home, work], span, extra)
+  assert.deepEqual(homeOpen, workOpen)
+  // Ties on createdAt break on vault, then path, then line.
+  assert.deepEqual(workOpen.tasks.map((t) => t.id), ['h2', 'h1', 'w1', 'w2'])
+  assert.deepEqual(workOpen.vaults, ['Home', 'Work'])
+  assert.equal(workOpen.taskCount, 4)
+  assert.equal(workOpen.overdueCount, 1)
+  assert.equal(workOpen.events.length, 1)
 })

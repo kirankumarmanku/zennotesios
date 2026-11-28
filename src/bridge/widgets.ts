@@ -53,15 +53,15 @@ import {
 } from './widget-snapshot'
 import { parseWidgetActions, seenLine, type WidgetCalendar } from './widget-calendar'
 import {
-  capTodayTasks,
+  composeToday,
   parseTaskLedger,
-  selectTodayEvents,
   todayRowsForVault,
   type TaskLedgerEntry,
-  type WidgetToday,
-  type WidgetTodayTask
+  type TodayVaultPart,
+  type WidgetToday
 } from './widget-today'
 import {
+  activeWidgetVaultName,
   activeWidgetVaultToken,
   applySideTick,
   currentWidgetVaultToken,
@@ -69,7 +69,8 @@ import {
   refreshWidgetVaults,
   sideTaskTickable,
   sideVaultMeetings,
-  sideWidgetVaults
+  sideWidgetVaults,
+  widgetVaultsListed
 } from './widget-vaults'
 
 interface ZenWidgetsPlugin {
@@ -256,58 +257,121 @@ function tickedLine(rawText: string): string {
 }
 
 /**
+ * Each vault's last good share of the Today block, by token, with the tick
+ * ack it was read at. A vault whose list is being read again (the open one
+ * right after a switch, until core's scan lands; the one just left, until
+ * its side read does) keeps showing this, so a switch leaves the widget as
+ * it was instead of dropping or doubling a vault's tasks.
+ */
+interface CachedPart extends TodayVaultPart {
+  ack: number
+}
+const todayParts = new Map<string, CachedPart>()
+
+/** The last block built with every vault fresh, kept for a cold start
+ *  (nothing is cached yet then, and the widget already shows this). */
+const TODAY_KEY = 'zn-mobile-widget-today-v1'
+let lastToday: WidgetToday | null = null
+let lastTodayLoad: Promise<void> | null = null
+let lastTodaySaveTimer = 0
+
+function loadLastToday(): Promise<void> {
+  lastTodayLoad ??= Preferences.get({ key: TODAY_KEY })
+    .then(({ value }) => {
+      if (lastToday || !value) return
+      const parsed = JSON.parse(value) as Partial<WidgetToday> | null
+      if (parsed && Array.isArray(parsed.tasks) && Array.isArray(parsed.events) && Array.isArray(parsed.vaults)) {
+        lastToday = parsed as WidgetToday
+      }
+    })
+    .catch(() => {})
+  return lastTodayLoad
+}
+
+function saveLastTodaySoon(): void {
+  window.clearTimeout(lastTodaySaveTimer)
+  lastTodaySaveTimer = window.setTimeout(() => {
+    if (lastToday) void Preferences.set({ key: TODAY_KEY, value: JSON.stringify(lastToday) }).catch(() => {})
+  }, LEDGER_SAVE_MS)
+}
+
+/**
  * The Today widget's block: every open task from the open vault (core's
- * task cache) and from the phone's other vaults (widget-vaults.ts), due
- * today first and then newest first, and today's and tomorrow's events
- * from each vault's calendars. A vault's ledger is only saved from a
- * settled scan: a half-loaded list would forget the tasks it has yet to
- * reach and date them "now" when they come back.
+ * task cache) and from the phone's other vaults (widget-vaults.ts), in
+ * Kiran's order, and today's and tomorrow's events from each vault's
+ * calendars. A vault's ledger is only saved from a settled read: a
+ * half-loaded list would forget the tasks it has yet to reach and date
+ * them "now" when they come back. A vault not settled yet shows its last
+ * good share; with none to show (a cold start), the last full block.
  */
 async function buildToday(state: StoreState, now: Date): Promise<WidgetToday | null> {
   const root = state.vault?.root
   if (!root) return null
   const ack = actionsAck
   try {
-    await loadLedger()
+    await Promise.all([loadLedger(), loadLastToday()])
+    // Until the vaults are listed under the vault now open, which token is
+    // whose is not known: rows would go out under the old vault's name.
+    if (!widgetVaultsListed()) return lastToday
     const nowMs = now.getTime()
     const todayIso = toIsoDateLocal(now)
     const tomorrowIso = toIsoDateLocal(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1))
+    const from = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    const to = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2)
+    const fromIso = from.toISOString(), toIso = to.toISOString()
     const tasksSnap = getTasksSnapshot()
+    // A remote workspace or a Files-app folder has no token: its store
+    // root names it.
     const activeKey = activeWidgetVaultToken() ?? root
-    const activeName = state.vault?.name?.trim() || 'Vault'
+    const activeName = activeWidgetVaultName() || state.vault?.name?.trim() || 'Vault'
+    const sides = sideWidgetVaults()
+    const used: CachedPart[] = []
+    let fresh = true
+    let missing = false
     let ledgerChanged = false
-    const rows: WidgetTodayTask[] = []
-    const vaults: string[] = [activeName]
-
-    const active = todayRowsForVault({
-      vaultKey: activeKey,
-      vaultName: activeName,
-      tasks: tasksSnap.tasks,
-      notes: state.notes,
-      dailyNotes: await openVaultDailyNotes(root),
-      showArchived: tasksSnap.showArchived,
-      ledger: ledger[activeKey],
-      now: nowMs,
-      ticked: (t) => (t.kind === 'file' ? null : tickedLine(t.rawText))
-    })
-    rows.push(...active.rows)
-    // Until the vault list has named the open vault its rows go out under
-    // the store's root, which is not worth a ledger of its own (a remote
-    // workspace has no token and keeps that one).
-    const keyed = activeWidgetVaultToken() !== null || activeVaultStateKey()?.startsWith('remote::') === true
-    if (keyed && tasksSettled && !tasksSnap.loading && active.changed) {
-      ledger[activeKey] = active.entry
-      ledgerChanged = true
+    const fallBack = (token: string, name: string): void => {
+      fresh = false
+      const cached = todayParts.get(token)
+      if (cached) used.push({ ...cached, name })
+      else missing = true
     }
 
-    let ready = tasksSettled
-    const sides = sideWidgetVaults()
+    // Core's list is this vault's only once its scan after the switch has
+    // landed; before that it can still hold the last vault's tasks.
+    if (tasksSettled && !tasksSnap.loading && taskVaultKey === activeVaultStateKey()) {
+      const out = todayRowsForVault({
+        vaultKey: activeKey,
+        vaultName: activeName,
+        tasks: tasksSnap.tasks,
+        notes: state.notes,
+        dailyNotes: await openVaultDailyNotes(root),
+        showArchived: tasksSnap.showArchived,
+        ledger: ledger[activeKey],
+        now: nowMs,
+        ticked: (t) => (t.kind === 'file' ? null : tickedLine(t.rawText))
+      })
+      const part: CachedPart = {
+        token: activeKey,
+        name: activeName,
+        rows: out.rows,
+        meetings: await openVaultMeetings(root, fromIso, toIso),
+        ack
+      }
+      todayParts.set(activeKey, part)
+      used.push(part)
+      if (out.changed) {
+        ledger[activeKey] = out.entry
+        ledgerChanged = true
+      }
+    } else {
+      fallBack(activeKey, activeName)
+    }
+
     for (const side of sides) {
-      if (!side.scanned) {
-        ready = false
+      if (!side.scanned || side.stale) {
+        fallBack(side.token, side.name)
         continue
       }
-      vaults.push(side.name)
       const out = todayRowsForVault({
         vaultKey: side.token,
         vaultName: side.name,
@@ -319,31 +383,37 @@ async function buildToday(state: StoreState, now: Date): Promise<WidgetToday | n
         now: nowMs,
         ticked: (t) => (sideTaskTickable(t) ? tickedLine(t.rawText) : null)
       })
-      rows.push(...out.rows)
+      const part: CachedPart = {
+        token: side.token,
+        name: side.name,
+        rows: out.rows,
+        meetings: await sideVaultMeetings(side.token, fromIso, toIso),
+        ack
+      }
+      todayParts.set(side.token, part)
+      used.push(part)
       if (out.changed) {
         ledger[side.token] = out.entry
         ledgerChanged = true
       }
     }
     if (ledgerChanged) saveLedgerSoon()
+    const listed = new Set([activeKey, ...sides.map((s) => s.token)])
+    for (const token of [...todayParts.keys()]) if (!listed.has(token)) todayParts.delete(token)
 
-    const from = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-    const to = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2)
-    const fromIso = from.toISOString(), toIso = to.toISOString()
-    const byVault = [{ vaultName: activeName, meetings: await openVaultMeetings(root, fromIso, toIso) }]
-    for (const side of sides) {
-      if (side.scanned) byVault.push({ vaultName: side.name, meetings: await sideVaultMeetings(side.token, fromIso, toIso) })
+    if (missing && lastToday) return lastToday
+    const block = composeToday(
+      used,
+      { todayIso, tomorrowIso, from: from.getTime(), to: to.getTime() },
+      // A share kept from an earlier read has not seen the ticks applied
+      // since: the widget keeps their marks until it has.
+      { ready: !missing, actionsAck: Math.min(ack, ...used.map((p) => p.ack)) }
+    )
+    if (fresh) {
+      lastToday = block
+      saveLastTodaySoon()
     }
-
-    return {
-      tasks: capTodayTasks(rows, todayIso, tomorrowIso),
-      taskCount: rows.length,
-      events: selectTodayEvents(byVault, from.getTime(), to.getTime()),
-      vaults,
-      overdueCount: rows.filter((r) => r.due !== null && r.due < todayIso).length,
-      ready,
-      actionsAck: ack
-    }
+    return block
   } catch (err) {
     console.error('today widget data failed', err)
     return null

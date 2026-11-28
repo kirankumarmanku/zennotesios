@@ -304,11 +304,15 @@ export function stampTaskCreation(
  * first; ties keep their order. The Swift side applies the same rule at
  * render time (TasksWidget.swift), since "today" moves at midnight.
  */
-export function orderTodayTasks<T extends { due: string | null; createdAt: number }>(
+export function orderTodayTasks<T extends OrderableTask>(
   tasks: readonly T[],
   todayIso: string
 ): T[] {
   const group = (t: T): number => (t.due === null ? 2 : t.due <= todayIso ? 0 : 1)
+  const text = (a: string | undefined, b: string | undefined): number => {
+    const x = a ?? '', y = b ?? ''
+    return x === y ? 0 : x < y ? -1 : 1
+  }
   return tasks
     .map((task, index) => ({ task, index }))
     .sort((a, b) => {
@@ -316,15 +320,32 @@ export function orderTodayTasks<T extends { due: string | null; createdAt: numbe
       if (ga !== gb) return ga - gb
       if (ga === 1 && a.task.due !== b.task.due) return a.task.due! < b.task.due! ? -1 : 1
       if (a.task.createdAt !== b.task.createdAt) return b.task.createdAt - a.task.createdAt
-      return a.index - b.index
+      // Ties (tasks first seen together share a time) break on where the
+      // task lives, not on which vault happens to be open, so switching
+      // vaults leaves the list as it was.
+      return (
+        text(a.task.vaultKey, b.task.vaultKey) ||
+        text(a.task.path, b.task.path) ||
+        (a.task.line ?? 0) - (b.task.line ?? 0) ||
+        a.index - b.index
+      )
     })
     .map((x) => x.task)
+}
+
+/** What ordering reads from a row. */
+export interface OrderableTask {
+  due: string | null
+  createdAt: number
+  vaultKey?: string
+  path?: string
+  line?: number
 }
 
 /** The rows the snapshot carries: in order, cut to `max`, but never cutting
  *  a task due by tomorrow (tomorrow's move to the top at midnight, when the
  *  app may not run to publish again). */
-export function capTodayTasks<T extends { due: string | null; createdAt: number }>(
+export function capTodayTasks<T extends OrderableTask>(
   tasks: readonly T[],
   todayIso: string,
   tomorrowIso: string,
@@ -400,6 +421,44 @@ export function selectTodayEvents(
     return a.start - b.start || a.title.localeCompare(b.title)
   })
   return out.slice(0, max)
+}
+
+// ---------------------------------------------------------------------------
+// The whole block
+// ---------------------------------------------------------------------------
+
+/** One vault's share of the block: its open tasks and its meetings. */
+export interface TodayVaultPart {
+  token: string
+  name: string
+  rows: readonly WidgetTodayTask[]
+  meetings: readonly TodayMeetingSource[]
+}
+
+/**
+ * The block from each vault's part. Vaults go in token order whichever is
+ * open, so the same vaults give the same block before and after a switch.
+ */
+export function composeToday(
+  parts: readonly TodayVaultPart[],
+  span: { todayIso: string; tomorrowIso: string; from: number; to: number },
+  extra: { ready: boolean; actionsAck: number }
+): WidgetToday {
+  const ordered = [...parts].sort((a, b) => (a.token === b.token ? 0 : a.token < b.token ? -1 : 1))
+  const rows = ordered.flatMap((p) => p.rows)
+  return {
+    tasks: capTodayTasks(rows, span.todayIso, span.tomorrowIso),
+    taskCount: rows.length,
+    events: selectTodayEvents(
+      ordered.map((p) => ({ vaultName: p.name, meetings: p.meetings })),
+      span.from,
+      span.to
+    ),
+    vaults: ordered.map((p) => p.name),
+    overdueCount: rows.filter((r) => r.due !== null && r.due < span.todayIso).length,
+    ready: extra.ready,
+    actionsAck: extra.actionsAck
+  }
 }
 
 // ---------------------------------------------------------------------------
