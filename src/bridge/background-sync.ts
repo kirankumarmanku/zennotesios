@@ -1,5 +1,7 @@
 /**
  * Background sync: Settings → Cloud → Sync in the background, on by default.
+ * It covers a vault that syncs with the person's own S3 bucket too
+ * (mobile-bridge.ts mobileBackgroundSyncHost).
  *
  * The sync engine runs in this WebView, and iOS stops running a WebView a few
  * seconds after the app leaves the screen, so a sync cannot run on a timer

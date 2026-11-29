@@ -207,3 +207,13 @@ it('starts one final sync however often the app leaves while it runs', async () 
   await harness.api.backgroundSyncSettled()
   assert.equal(passes, 1)
 })
+
+it('finishes an S3 sync on leaving too, not only a Cloud one', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const bridge = await readFile(new URL('./mobile-bridge.ts', import.meta.url), 'utf8')
+  assert.match(bridge, /mobileBackgroundSyncHost: BackgroundSyncHost = openVaultBackgroundSyncHost/)
+  // The vendored package's host covers both: Cloud first, then S3.
+  const core = await readFile(new URL('../../node_modules/@zennotes/portable-vault/dist/portable-bridge.js', import.meta.url), 'utf8')
+  assert.match(core, /export const openVaultBackgroundSyncHost/)
+  assert.match(core, /export const s3BackgroundSyncHost/)
+})

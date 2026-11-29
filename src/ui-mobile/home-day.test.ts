@@ -42,6 +42,6 @@ describe('Home opens on the day on a phone too', () => {
   })
 
   it("vendors a core that writes today's note on Home and a day's note in the Calendar", () => {
-    assert.match(JSON.stringify(core), /2\.93\.0-core\.hd3ac1a44fbe61659/)
+    assert.match(JSON.stringify(core), /2\.93\.0-core\.h49746c3e9fb67e4a/)
   })
 })

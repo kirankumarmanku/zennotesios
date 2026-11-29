@@ -17,7 +17,7 @@ import {
   activePortableVault,
   activeVault as activePortableOrRemoteVault,
   bootPortableVault,
-  cloudBackgroundSyncHost,
+  openVaultBackgroundSyncHost,
   createPortableBridge,
   currentVaultFolderName,
   isMobileNoteIndexReady,
@@ -276,8 +276,10 @@ export function activeVaultNativeRoot(): string | null {
 }
 
 /** The open vault as background sync sees it: ready when it is an on-device
- *  vault linked to the signed-in account (the package's check). */
-export const mobileBackgroundSyncHost: BackgroundSyncHost = cloudBackgroundSyncHost
+ *  vault linked to the signed-in account, or one that syncs with the
+ *  person's own S3 bucket (the package's checks). Leaving the app finishes
+ *  either sync. */
+export const mobileBackgroundSyncHost: BackgroundSyncHost = openVaultBackgroundSyncHost
 
 function vaultNameFromRoot(root: string): string {
   const raw = root.startsWith(VAULT_ROOT_PREFIX) ? root.slice(VAULT_ROOT_PREFIX.length) : root
