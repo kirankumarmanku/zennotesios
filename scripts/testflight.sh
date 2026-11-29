@@ -43,7 +43,19 @@ mkdir -p "$BUILD_DIR"
 # `vite build && cap sync ios`.
 if [ "${ZOTLY_SKIP_WEB:-0}" != "1" ]; then
 	echo "==> Building the web app and syncing it into ios/…"
-	(cd "$ROOT" && npm run sync)
+	# `pod install` clones some pods from GitHub, and a clone now and then fails on the
+	# runner ("could not read Username"). Try three times before giving up.
+	for attempt in 1 2 3; do
+		if (cd "$ROOT" && npm run sync); then
+			break
+		fi
+		if [ "$attempt" = 3 ]; then
+			echo "==> Sync failed three times; giving up." >&2
+			exit 1
+		fi
+		echo "==> Sync failed (attempt $attempt); trying again in 20 seconds…" >&2
+		sleep 20
+	done
 fi
 
 echo "==> Archiving (Release)…"
