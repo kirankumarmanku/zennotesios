@@ -1,0 +1,301 @@
+name: Upstream sync
+
+# Kiran's iPhone fork: merges the original ZenNotes iPhone repository's main
+# into zotly/s3-sync once a day, half an hour after the Mac fork's own Upstream
+# sync, so the Zotly changes keep up with ZenNotes.
+#
+# - Nothing new upstream: nothing happens.
+# - Upstream adopted a new ZenNotes core (vendor/zennotes): the fork's own core
+#   files are kept and the Zotly core is built from the Mac fork's main
+#   (kirankumarmanku/zennotes) and adopted with npm run core:adopt, so the phone
+#   keeps every Zotly core change. If that core is older than the one upstream
+#   adopted (the Mac fork's sync has not landed yet), a pull request waits instead.
+# - Xcode project clashes that are only the fork's signing beside upstream's
+#   version and build: the fork's signing stays, upstream's numbers are taken
+#   (tooling/upstream-sync.mjs, tested by tooling/upstream-sync.test.mjs).
+# - Then npm ci, the core boundary check, typecheck and npm test must pass, and
+#   the merge is pushed to zotly/s3-sync, and to main while main has nothing
+#   zotly/s3-sync lacks. Never a rebase or a force push.
+# - Any other clash, or a failed check: zotly/s3-sync is left alone and a pull
+#   request (opened or updated) says what needs doing.
+#
+# Token: a repository secret UPSTREAM_SYNC_TOKEN, a fine-grained personal access
+# token for this repository with Contents, Workflows and Pull requests set to
+# Read and write (one token can cover both forks). Without it the run uses
+# GITHUB_TOKEN, which cannot push a merge that changes .github/workflows, whose
+# pushes start no TestFlight upload, and which may only open pull requests when
+# Settings, Actions, General allows it.
+#
+# Run it now: gh workflow run upstream-sync.yml --repo kirankumarmanku/zennotesios --ref zotly/s3-sync
+
+on:
+  schedule:
+    # Daily, 10:53 UTC (2:53 AM Pacific), after the Mac fork's 10:23 sync.
+    - cron: "53 10 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: ZenNotes/zennotesios
+  UPSTREAM_BRANCH: main
+  FORK_BRANCH: zotly/s3-sync
+  MIRROR_BRANCH: main
+  PR_BRANCH: upstream-sync
+  MAC_FORK: kirankumarmanku/zennotes
+  MAC_FORK_BRANCH: main
+
+jobs:
+  sync:
+    name: Merge upstream main
+    if: github.event.repository.fork
+    # macOS: npm test reads Info.plist with plutil.
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - name: Check out zotly/s3-sync
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.FORK_BRANCH }}
+          fetch-depth: 0
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Merge upstream
+        id: merge
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config merge.conflictStyle merge
+
+          sync="$RUNNER_TEMP/upstream-sync.mjs"
+          cp tooling/upstream-sync.mjs "$sync"
+
+          git remote add upstream "https://github.com/$UPSTREAM_REPO.git"
+          git fetch --no-tags upstream "$UPSTREAM_BRANCH"
+          git fetch --no-tags origin "$MIRROR_BRANCH" || true
+
+          upstream_sha="$(git rev-parse "upstream/$UPSTREAM_BRANCH")"
+          before_sha="$(git rev-parse HEAD)"
+          base_sha="$(git merge-base HEAD "$upstream_sha")"
+          echo "upstream_sha=$upstream_sha" >> "$GITHUB_OUTPUT"
+          echo "before_sha=$before_sha" >> "$GITHUB_OUTPUT"
+
+          conflict() {
+            git merge --abort 2>/dev/null || true
+            {
+              echo "result=conflict"
+              echo "reason=$1"
+              echo "conflicts<<EOF"
+              echo "${2:-}"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+
+          if git merge-base --is-ancestor "$upstream_sha" HEAD; then
+            echo "result=current" >> "$GITHUB_OUTPUT"
+            echo "Already has upstream $UPSTREAM_REPO@${upstream_sha:0:7}." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          new_commits="$(git rev-list --count "HEAD..$upstream_sha")"
+          echo "new_commits=$new_commits" >> "$GITHUB_OUTPUT"
+
+          # Did upstream adopt a new core? Then the fork's core files stay and
+          # the Zotly core is adopted after the merge.
+          adopt=false
+          if ! git diff --quiet "$base_sha" "$upstream_sha" -- vendor/zennotes; then
+            adopt=true
+            # package.json and README.md may only change by the core's pins and sentence.
+            if git diff "$base_sha" "$upstream_sha" -- package.json | grep '^[-+] ' | grep -qv '"@zennotes/'; then
+              conflict "Upstream changed package.json beyond the core pins." "package.json"
+            fi
+            if git diff "$base_sha" "$upstream_sha" -- README.md | grep '^[-+][^-+]' | grep -Eqv 'core-[0-9]|desktop commit'; then
+              conflict "Upstream changed README.md beyond the vendored core's sentence." "README.md"
+            fi
+            upstream_core="$(git show "$upstream_sha:vendor/zennotes/manifest.json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).version))')"
+            echo "upstream_core=$upstream_core" >> "$GITHUB_OUTPUT"
+          fi
+          echo "adopt=$adopt" >> "$GITHUB_OUTPUT"
+
+          if ! git merge --no-commit --no-ff "$upstream_sha"; then
+            conflicted="$(git diff --name-only --diff-filter=U)"
+            while IFS= read -r file; do
+              [ -z "$file" ] && continue
+              case "$file" in
+                vendor/zennotes/*|package.json|package-lock.json|README.md)
+                  [ "$adopt" = true ] || conflict "Conflicts outside a core adoption." "$conflicted"
+                  ;;
+                ios/App/App.xcodeproj/project.pbxproj)
+                  node "$sync" pbxproj "$file" || conflict "The Xcode project clashes beyond versions and signing." "$conflicted"
+                  git add -- "$file"
+                  ;;
+                *)
+                  conflict "Conflicts to resolve by hand." "$conflicted"
+                  ;;
+              esac
+            done <<< "$conflicted"
+          fi
+
+          if [ "$adopt" = true ]; then
+            # Back to the fork's own core files; the Zotly core replaces them next.
+            git rm -r -q --cached --ignore-unmatch vendor/zennotes
+            rm -rf vendor/zennotes
+            git checkout HEAD -- vendor/zennotes package.json package-lock.json README.md
+            git add -A -- vendor/zennotes package.json package-lock.json README.md
+          fi
+
+          if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+            conflict "Unmerged files are left." "$(git diff --name-only --diff-filter=U)"
+          fi
+          echo "result=merged" >> "$GITHUB_OUTPUT"
+
+      - name: Build the Zotly core from the Mac fork
+        id: core
+        if: steps.merge.outputs.result == 'merged' && steps.merge.outputs.adopt == 'true'
+        env:
+          UPSTREAM_CORE: ${{ steps.merge.outputs.upstream_core }}
+        run: |
+          set -euo pipefail
+          mac="$RUNNER_TEMP/mac"
+          git clone --depth 1 --branch "$MAC_FORK_BRANCH" "https://github.com/$MAC_FORK.git" "$mac"
+          (
+            cd "$mac"
+            npm ci --no-audit --no-fund
+            APPROVED_SOURCE="$(git rev-parse HEAD)" GITHUB_OUTPUT="$RUNNER_TEMP/core.out" \
+              node tooling/scripts/prepare-boundary-release.mjs core
+          )
+          dir="$(sed -n 's/^directory=//p' "$RUNNER_TEMP/core.out")"
+          tag="$(sed -n 's/^tag=//p' "$RUNNER_TEMP/core.out")"
+          zotly_core="${tag#core-}"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          # 2.95.0-core.h… against 2.96.0-core.h…: numbers before the first dash.
+          newer="$(node -e '
+            const v = (s) => s.split("-")[0].split(".").map(Number)
+            const [a, b] = [v(process.argv[1]), v(process.argv[2])]
+            const c = a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
+            console.log(c >= 0 ? "yes" : "no")' "$zotly_core" "$UPSTREAM_CORE")"
+          echo "current=$newer" >> "$GITHUB_OUTPUT"
+
+      - name: Adopt the Zotly core and commit the merge
+        id: commit
+        if: steps.merge.outputs.result == 'merged' && (steps.merge.outputs.adopt != 'true' || steps.core.outputs.current == 'yes')
+        env:
+          ADOPT: ${{ steps.merge.outputs.adopt }}
+          CORE_DIR: ${{ steps.core.outputs.dir }}
+          CORE_TAG: ${{ steps.core.outputs.tag }}
+          UPSTREAM_SHA: ${{ steps.merge.outputs.upstream_sha }}
+          NEW_COMMITS: ${{ steps.merge.outputs.new_commits }}
+        run: |
+          set -euo pipefail
+          note=""
+          if [ "$ADOPT" = true ]; then
+            npm run core:adopt -- --from "$CORE_DIR"
+            git add -A -- vendor/zennotes package.json package-lock.json README.md
+            note=" with Zotly $CORE_TAG"
+          fi
+          git commit --no-verify -F - <<EOF
+          Merge upstream ZenNotes iPhone${note}
+
+          Brings in $NEW_COMMITS commit(s) from $UPSTREAM_REPO $UPSTREAM_BRANCH
+          (${UPSTREAM_SHA:0:7}).
+          EOF
+          if npm ci --no-audit --no-fund && npm run boundaries:check && npm run typecheck && npm test; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Push to zotly/s3-sync
+        id: push
+        if: steps.commit.outputs.ok == 'true'
+        env:
+          BEFORE_SHA: ${{ steps.merge.outputs.before_sha }}
+        run: |
+          set -uo pipefail
+          refs=("HEAD:refs/heads/$FORK_BRANCH")
+          if git rev-parse -q --verify "refs/remotes/origin/$MIRROR_BRANCH" >/dev/null \
+            && git merge-base --is-ancestor "origin/$MIRROR_BRANCH" "$BEFORE_SHA"; then
+            refs+=("HEAD:refs/heads/$MIRROR_BRANCH")
+          else
+            echo "$MIRROR_BRANCH has commits $FORK_BRANCH lacks, or is missing; left as it is." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if git push --atomic origin "${refs[@]}" 2> push.err; then
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
+            echo "Merged upstream and pushed ${refs[*]}." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cat push.err >&2
+          if grep -qi "workflow" push.err; then
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "The push was refused, most likely because $FORK_BRANCH moved during the run; the next run tries again." >&2
+          exit 1
+
+      - name: Open or update a pull request
+        if: >-
+          steps.merge.outputs.result == 'conflict'
+          || steps.core.outputs.current == 'no'
+          || steps.commit.outputs.ok == 'false'
+          || steps.push.outputs.pushed == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+          RESULT: ${{ steps.merge.outputs.result }}
+          REASON: ${{ steps.merge.outputs.reason }}
+          CONFLICTS: ${{ steps.merge.outputs.conflicts }}
+          CORE_CURRENT: ${{ steps.core.outputs.current }}
+          CORE_TAG: ${{ steps.core.outputs.tag }}
+          UPSTREAM_CORE: ${{ steps.merge.outputs.upstream_core }}
+          CHECK_OK: ${{ steps.commit.outputs.ok }}
+          UPSTREAM_SHA: ${{ steps.merge.outputs.upstream_sha }}
+          NEW_COMMITS: ${{ steps.merge.outputs.new_commits }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY%%/*}"
+          short="${UPSTREAM_SHA:0:7}"
+
+          head="${UPSTREAM_REPO%%/*}:$UPSTREAM_BRANCH"
+          if [ "$CHECK_OK" = false ] || [ "$CHECK_OK" = true ]; then
+            # A finished merge commit exists: put it up for review as it is.
+            if git push --force origin "HEAD:refs/heads/$PR_BRANCH"; then head="$owner:$PR_BRANCH"; fi
+          fi
+
+          if [ "$RESULT" = conflict ]; then
+            title="Merge upstream ZenNotes iPhone (needs a hand)"
+            why="$REASON"$'\n\n'"$(printf '%s\n' "$CONFLICTS" | sed '/^$/d; s/^/- `/; s/$/`/')"
+          elif [ "$CORE_CURRENT" = no ]; then
+            title="Merge upstream ZenNotes iPhone (waiting on the Mac fork's core)"
+            why="Upstream adopted core $UPSTREAM_CORE, but the Mac fork's main builds $CORE_TAG, which is older. Once the Mac fork's Upstream sync lands, run this workflow again."
+          elif [ "$CHECK_OK" = false ]; then
+            title="Merge upstream ZenNotes iPhone (checks fail)"
+            why="The merge is done${CORE_TAG:+ with $CORE_TAG}, but npm ci, the boundary check, typecheck or npm test failed, so $FORK_BRANCH was left alone. The run's log says what broke."
+          else
+            title="Merge upstream ZenNotes iPhone"
+            why="The merge is done and passes, but GitHub refused to push it with the workflow's built-in token because upstream changed files under .github/workflows. Add the UPSTREAM_SYNC_TOKEN secret (see .github/workflows/upstream-sync.yml) and run the workflow again, or merge this pull request."
+          fi
+          body="$why"$'\n\n'"Upstream: $UPSTREAM_REPO@$short, $NEW_COMMITS new commit(s). Run: $RUN_URL"
+
+          existing="$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=$FORK_BRANCH&per_page=100" \
+            --jq "[.[] | select(.head.label == \"$head\")][0].number // empty")"
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$existing" -f title="$title" -f body="$body" >/dev/null
+            url="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$existing" --jq .html_url)"
+          else
+            url="$(gh api -X POST "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f body="$body" \
+              -f head="$head" -f base="$FORK_BRANCH" --jq .html_url)"
+          fi
+          echo "$title: $url" >> "$GITHUB_STEP_SUMMARY"
