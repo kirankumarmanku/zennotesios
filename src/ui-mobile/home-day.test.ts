@@ -5,7 +5,10 @@ import { describe, it } from 'node:test'
 const css = readFileSync(new URL('./mobile.css', import.meta.url), 'utf8')
 const gestures = readFileSync(new URL('./note-row-gestures.ts', import.meta.url), 'utf8')
 const readOpen = readFileSync(new URL('./read-open.ts', import.meta.url), 'utf8')
-const core = JSON.parse(readFileSync(new URL('../../vendor/zennotes/manifest.json', import.meta.url), 'utf8')) as unknown
+// The installed core (vendor/zennotes), read by feature rather than by release hash, so a newer
+// Zotly core build adopted by the upstream sync still passes.
+const coreFile = (path: string): string =>
+  readFileSync(new URL(`../../node_modules/@zennotes/app-core/dist/${path}`, import.meta.url), 'utf8')
 
 describe('Home opens on the day on a phone too', () => {
   it("no longer hides core's Tasks, Today or Meetings sections", () => {
@@ -42,6 +45,7 @@ describe('Home opens on the day on a phone too', () => {
   })
 
   it("vendors a core that writes today's note on Home and a day's note in the Calendar", () => {
-    assert.match(JSON.stringify(core), /2\.93\.0-core\.h49746c3e9fb67e4a/)
+    assert.match(coreFile('components/HomeView.js'), /data-home-day-note/)
+    assert.match(coreFile('components/CalendarDayCard.js'), /data-calendar-day-card/)
   })
 })
