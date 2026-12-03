@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Helpers for .github/workflows/upstream-sync.yml, which merges the original
-// ZenNotes iPhone repository's main into this fork's zotly/s3-sync.
+// ZenNotes iPhone repository's main into this fork's main.
 //
 //   node tooling/upstream-sync.mjs pbxproj ios/App/App.xcodeproj/project.pbxproj
 //     Resolves merge conflicts in the Xcode project that only come from the

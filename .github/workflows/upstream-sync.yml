@@ -1,7 +1,7 @@
 name: Upstream sync
 
 # Kiran's iPhone fork: merges the original ZenNotes iPhone repository's main
-# into zotly/s3-sync once a day, half an hour after the Mac fork's own Upstream
+# into main once a day, half an hour after the Mac fork's own Upstream
 # sync, so the Zotly changes keep up with ZenNotes.
 #
 # - Nothing new upstream: nothing happens.
@@ -14,9 +14,8 @@ name: Upstream sync
 #   version and build: the fork's signing stays, upstream's numbers are taken
 #   (tooling/upstream-sync.mjs, tested by tooling/upstream-sync.test.mjs).
 # - Then npm ci, the core boundary check, typecheck and npm test must pass, and
-#   the merge is pushed to zotly/s3-sync, and to main while main has nothing
-#   zotly/s3-sync lacks. Never a rebase or a force push.
-# - Any other clash, or a failed check: zotly/s3-sync is left alone and a pull
+#   the merge is pushed to main. Never a rebase or a force push.
+# - Any other clash, or a failed check: main is left alone and a pull
 #   request (opened or updated) says what needs doing.
 #
 # Token: a repository secret UPSTREAM_SYNC_TOKEN, a fine-grained personal access
@@ -26,7 +25,7 @@ name: Upstream sync
 # pushes start no TestFlight upload, and which may only open pull requests when
 # Settings, Actions, General allows it.
 #
-# Run it now: gh workflow run upstream-sync.yml --repo kirankumarmanku/zennotesios --ref zotly/s3-sync
+# Run it now: gh workflow run upstream-sync.yml --repo kirankumarmanku/zennotesios --ref main
 
 on:
   schedule:
@@ -45,8 +44,9 @@ concurrency:
 env:
   UPSTREAM_REPO: ZenNotes/zennotesios
   UPSTREAM_BRANCH: main
-  FORK_BRANCH: zotly/s3-sync
-  MIRROR_BRANCH: main
+  # Kiran builds the iPhone app from main only (2026-12-03); zotly/s3-sync
+  # is no longer updated.
+  FORK_BRANCH: main
   PR_BRANCH: upstream-sync
   MAC_FORK: kirankumarmanku/zennotes
   MAC_FORK_BRANCH: main
@@ -59,7 +59,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 75
     steps:
-      - name: Check out zotly/s3-sync
+      - name: Check out main
         uses: actions/checkout@v6
         with:
           ref: ${{ env.FORK_BRANCH }}
@@ -84,7 +84,6 @@ jobs:
 
           git remote add upstream "https://github.com/$UPSTREAM_REPO.git"
           git fetch --no-tags upstream "$UPSTREAM_BRANCH"
-          git fetch --no-tags origin "$MIRROR_BRANCH" || true
 
           upstream_sha="$(git rev-parse "upstream/$UPSTREAM_BRANCH")"
           before_sha="$(git rev-parse HEAD)"
@@ -218,20 +217,12 @@ jobs:
             echo "ok=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Push to zotly/s3-sync
+      - name: Push to main
         id: push
         if: steps.commit.outputs.ok == 'true'
-        env:
-          BEFORE_SHA: ${{ steps.merge.outputs.before_sha }}
         run: |
           set -uo pipefail
           refs=("HEAD:refs/heads/$FORK_BRANCH")
-          if git rev-parse -q --verify "refs/remotes/origin/$MIRROR_BRANCH" >/dev/null \
-            && git merge-base --is-ancestor "origin/$MIRROR_BRANCH" "$BEFORE_SHA"; then
-            refs+=("HEAD:refs/heads/$MIRROR_BRANCH")
-          else
-            echo "$MIRROR_BRANCH has commits $FORK_BRANCH lacks, or is missing; left as it is." >> "$GITHUB_STEP_SUMMARY"
-          fi
           if git push --atomic origin "${refs[@]}" 2> push.err; then
             echo "pushed=true" >> "$GITHUB_OUTPUT"
             echo "Merged upstream and pushed ${refs[*]}." >> "$GITHUB_STEP_SUMMARY"
