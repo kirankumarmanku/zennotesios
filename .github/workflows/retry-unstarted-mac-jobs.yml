@@ -11,7 +11,7 @@ name: Retry Mac jobs GitHub never started
 
 on:
   workflow_run:
-    workflows: ["Mobile CI", "TestFlight"]
+    workflows: ["Mobile CI", "TestFlight", "Upstream sync"]
     types: [completed]
 
 permissions:
