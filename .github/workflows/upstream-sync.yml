@@ -56,7 +56,8 @@ jobs:
     name: Merge upstream main
     if: github.event.repository.fork
     # macOS: npm test reads Info.plist with plutil.
-    runs-on: macos-latest
+    # Kiran's own Mac (zotly label); this workflow runs only on its schedule or by hand.
+    runs-on: [self-hosted, macOS, ARM64, zotly]
     timeout-minutes: 75
     steps:
       - name: Check out main

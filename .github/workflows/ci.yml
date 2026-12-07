@@ -15,7 +15,10 @@ concurrency:
 jobs:
   verify:
     name: TypeScript, package boundary, and iOS build
-    runs-on: macos-latest
+    # Pushes to main run on Kiran's own Mac (zotly label), because GitHub's shared Apple silicon
+    # Macs often aren't free. Pull requests stay on GitHub's Mac, so code from a pull request
+    # never runs on Kiran's Mac.
+    runs-on: ${{ github.event_name == 'push' && fromJSON('["self-hosted","macOS","ARM64","zotly"]') || 'macos-latest' }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
