@@ -238,7 +238,40 @@ test('todayRowsForVault builds rows with due days, stamps and ticks', () => {
   }, ledger: out.entry, now: 20_000 })
   assert.equal(again.changed, false)
   assert.equal(again.entry.at, 9_000)
-  assert.equal(again.rows[0]!.due, null)
+  // With daily notes off, the daily note's undated task has no due day, so it
+  // leaves the widget.
+  assert.deepEqual(again.rows.map((r) => r.id), ['inbox/a.md#0'])
+})
+
+test('todayRowsForVault leaves out undated tasks outside a daily note, but still stamps them', () => {
+  const tasks = [
+    task({ id: 'inbox/2026-12-08.md#0', sourcePath: 'inbox/2026-12-08.md', noteTitle: '2026-12-08', rawText: '- [ ] Call Sam', content: 'Call Sam' }),
+    task({ id: 'inbox/a.md#0', rawText: '- [ ] Fix the bike', content: 'Fix the bike' }),
+    task({ id: 'inbox/a.md#1', taskIndex: 1, lineNumber: 1, rawText: '- [ ] Pay rent due:2026-12-10', content: 'Pay rent', due: '2026-12-10' }),
+    task({ id: 'inbox/Ideas.md#0', sourcePath: 'inbox/Ideas.md', noteTitle: 'Ideas', rawText: '- [ ] Read the lease', content: 'Read the lease' })
+  ]
+  const out = todayRowsForVault({
+    vaultKey: 'zn://vaults/Home',
+    vaultName: 'Home',
+    tasks,
+    notes: [
+      { path: 'inbox/a.md', createdAt: 500 },
+      { path: 'inbox/2026-12-08.md', createdAt: 700 },
+      { path: 'inbox/Ideas.md', createdAt: 800 }
+    ],
+    dailyNotes: { enabled: true },
+    showArchived: false,
+    ledger: undefined,
+    now: 9_000,
+    ticked: (t) => t.rawText.replace('[ ]', '[x]')
+  })
+  assert.deepEqual(out.rows.map((r) => [r.content, r.due]), [
+    ['Call Sam', '2026-12-08'],
+    ['Pay rent', '2026-12-10']
+  ])
+  // The undated ones are still in the ledger, so a date added later keeps
+  // when the phone first saw them.
+  assert.equal(Object.keys(out.entry.seen).length, 4)
 })
 
 function row(over: Partial<WidgetTodayTask>): WidgetTodayTask {
@@ -271,8 +304,8 @@ test('composeToday gives the same block whichever vault is open', () => {
     token: 'zn://vaults/Work',
     name: 'Work',
     rows: [
-      row({ id: 'w2', vaultKey: 'zn://vaults/Work', path: 'b.md', line: 3, createdAt: 5 }),
-      row({ id: 'w1', vaultKey: 'zn://vaults/Work', path: 'b.md', line: 1, createdAt: 5 })
+      row({ id: 'w2', vaultKey: 'zn://vaults/Work', path: 'b.md', line: 3, due: '2026-11-30', createdAt: 5 }),
+      row({ id: 'w1', vaultKey: 'zn://vaults/Work', path: 'b.md', line: 1, due: '2026-11-30', createdAt: 5 })
     ],
     meetings: [{ key: 'm', title: 'Standup', start: new Date(2026, 10, 28, 9).toISOString(), end: new Date(2026, 10, 28, 10).toISOString(), allDay: false }]
   }
@@ -280,7 +313,7 @@ test('composeToday gives the same block whichever vault is open', () => {
     token: 'zn://icloud-vaults/Home',
     name: 'Home',
     rows: [
-      row({ id: 'h1', vaultKey: 'zn://icloud-vaults/Home', createdAt: 5 }),
+      row({ id: 'h1', vaultKey: 'zn://icloud-vaults/Home', due: '2026-11-30', createdAt: 5 }),
       row({ id: 'h2', vaultKey: 'zn://icloud-vaults/Home', due: '2026-11-27', createdAt: 1 })
     ],
     meetings: [{ key: 'm2', title: 'standup', start: new Date(2026, 10, 28, 9).toISOString(), end: new Date(2026, 10, 28, 10).toISOString(), allDay: false }]
@@ -320,11 +353,30 @@ test('composeToday counts a kept share by its full count', () => {
   const span = { todayIso: '2026-11-28', tomorrowIso: '2026-11-29', from: 0, to: 1 }
   const block = composeToday(
     [
-      { token: 'zn://vaults/A', name: 'A', rows: [row({ id: 'a' })], count: 57, meetings: [] },
-      { token: 'zn://vaults/B', name: 'B', rows: [row({ id: 'b', vaultKey: 'zn://vaults/B' })], meetings: [] }
+      { token: 'zn://vaults/A', name: 'A', rows: [row({ id: 'a', due: '2026-11-28' })], count: 57, meetings: [] },
+      { token: 'zn://vaults/B', name: 'B', rows: [row({ id: 'b', vaultKey: 'zn://vaults/B', due: '2026-11-28' })], meetings: [] }
     ],
     span,
     { ready: true, actionsAck: 0 }
   )
   assert.equal(block.taskCount, 58)
+})
+
+test('composeToday drops undated rows a share saved by an older build still holds', () => {
+  const span = { todayIso: '2026-12-08', tomorrowIso: '2026-12-09', from: 0, to: 1 }
+  const block = composeToday(
+    [
+      {
+        token: 'zn://vaults/A',
+        name: 'A',
+        rows: [row({ id: 'dated', due: '2026-12-08' }), row({ id: 'undated' })],
+        count: 40,
+        meetings: []
+      }
+    ],
+    span,
+    { ready: true, actionsAck: 0 }
+  )
+  assert.deepEqual(block.tasks.map((t) => t.id), ['dated'])
+  assert.equal(block.taskCount, 1)
 })

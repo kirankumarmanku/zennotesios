@@ -4,9 +4,11 @@
  * phone, then the day's calendar events, as the older Zotly app's Today
  * widget showed them.
  *
- * Order, as Kiran asked for it: tasks due today (and overdue) first, then
- * tasks due later, soonest first, then undated tasks newest first by when
- * they were created. The widget sorts again at
+ * Which tasks: only those with a due day, written on the line or taken from
+ * the daily note they sit in (Kiran, 2026-12-08). Order, as Kiran asked for
+ * it: tasks due today (and overdue) first, then tasks due later, soonest
+ * first (undated rows, which no longer reach the widget, would come last,
+ * newest first by when they were created). The widget sorts again at
  * render time (a timeline entry at midnight moves tomorrow's tasks up
  * without the app running), so each row carries its due day and creation
  * time rather than only a position.
@@ -449,7 +451,14 @@ export function composeToday(
   span: { todayIso: string; tomorrowIso: string; from: number; to: number },
   extra: { ready: boolean; actionsAck: number }
 ): WidgetToday {
-  const ordered = [...parts].sort((a, b) => (a.token === b.token ? 0 : a.token < b.token ? -1 : 1))
+  // A part saved by an older build can still hold undated rows; they stay
+  // out here too, and such a part's count is the dated rows it kept.
+  const ordered = [...parts]
+    .sort((a, b) => (a.token === b.token ? 0 : a.token < b.token ? -1 : 1))
+    .map((p) => {
+      const dated = p.rows.filter((r) => r.due !== null)
+      return dated.length === p.rows.length ? p : { ...p, rows: dated, count: dated.length }
+    })
   const rows = ordered.flatMap((p) => p.rows)
   return {
     tasks: capTodayTasks(rows, span.todayIso, span.tomorrowIso),
@@ -562,6 +571,10 @@ export function todayRowsForVault<T extends TodayTaskSource>(
   const before = input.ledger ? JSON.stringify(input.ledger.seen) : null
   const changed = before !== JSON.stringify(stamps.entry.seen)
   const entry: TaskLedgerEntry = { seen: stamps.entry.seen, at: changed ? input.now : (input.ledger?.at ?? input.now) }
+  // A task shows only with a due day: written on its line, or the day of the
+  // daily note it sits in. Undated tasks from any other note stay in the app's
+  // Tasks view (Kiran, 2026-12-08: they cluttered the widget). They are still
+  // stamped above, so one that gets a date later keeps when it was first seen.
   const rows = open.map((t, i): WidgetTodayTask => {
     const ticked = input.ticked(t)
     return {
@@ -579,6 +592,6 @@ export function todayRowsForVault<T extends TodayTaskSource>(
       raw: t.rawText,
       toggled: ticked && ticked !== t.rawText ? ticked : null
     }
-  })
+  }).filter((row) => row.due !== null)
   return { rows, entry, changed }
 }
