@@ -83,6 +83,9 @@ jobs:
           sync="$RUNNER_TEMP/upstream-sync.mjs"
           cp tooling/upstream-sync.mjs "$sync"
 
+          # A self-hosted runner keeps its checkout between runs, so the
+          # remote may already be there from the last sync.
+          git remote remove upstream 2>/dev/null || true
           git remote add upstream "https://github.com/$UPSTREAM_REPO.git"
           git fetch --no-tags upstream "$UPSTREAM_BRANCH"
 
