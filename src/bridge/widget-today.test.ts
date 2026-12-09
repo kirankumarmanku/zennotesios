@@ -14,6 +14,9 @@ import {
   stampTaskCreation,
   tickNoteBody,
   todayRowsForVault,
+  homeRuleTasks,
+  widgetTaskDay,
+  withoutUndated,
   type StampInput,
   type TodayTaskSource,
   type WidgetTodayTask
@@ -379,4 +382,56 @@ test('composeToday drops undated rows a share saved by an older build still hold
   )
   assert.deepEqual(block.tasks.map((t) => t.id), ['dated'])
   assert.equal(block.taskCount, 1)
+})
+
+test('widgetTaskDay places a task where Home does', () => {
+  const on = { enabled: true }
+  const today = '2026-12-09'
+  // Written due date; the daily note's day; nothing at all.
+  assert.equal(widgetTaskDay(task({ due: '2026-12-12' }), today, on), '2026-12-12')
+  assert.equal(widgetTaskDay(task({ sourcePath: 'inbox/2026-12-07.md', noteTitle: '2026-12-07' }), today, on), '2026-12-07')
+  assert.equal(widgetTaskDay(task(), today, on), null)
+  // A planned day counts, a missed one moves to today, and a planned day
+  // wins over the daily note's own date.
+  assert.equal(widgetTaskDay(task({ fields: { scheduled: '2026-12-11' } }), today, on), '2026-12-11')
+  assert.equal(widgetTaskDay(task({ fields: { scheduled: '2026-12-01' } }), today, on), today)
+  assert.equal(
+    widgetTaskDay(task({ sourcePath: 'inbox/2026-12-01.md', noteTitle: '2026-12-01', fields: { scheduled: '2026-12-15' } }), today, on),
+    '2026-12-15'
+  )
+  // A file task's frontmatter plan.
+  assert.equal(widgetTaskDay(task({ kind: 'file', scheduled: '2026-12-20' }), today, on), '2026-12-20')
+})
+
+test('homeRuleTasks shows what is due today or overdue, else what is coming up, never undated', () => {
+  const today = '2026-12-09'
+  const rows = [
+    row({ id: 'later', due: '2026-12-14', createdAt: 1 }),
+    row({ id: 'none', due: null, createdAt: 9 }),
+    row({ id: 'today', due: today, createdAt: 2 }),
+    row({ id: 'late', due: '2026-12-01', createdAt: 3 }),
+    row({ id: 'soon', due: '2026-12-10', createdAt: 4 })
+  ]
+  assert.deepEqual(homeRuleTasks(rows, today).map((r) => r.id), ['late', 'today'])
+  const ahead = rows.filter((r) => r.id !== 'today' && r.id !== 'late')
+  assert.deepEqual(homeRuleTasks(ahead, today).map((r) => r.id), ['soon', 'later'])
+  assert.deepEqual(homeRuleTasks([row({ id: 'none' })], today), [])
+})
+
+test('withoutUndated drops rows with no day from a block an older build saved', () => {
+  const block = {
+    tasks: [row({ id: 'a', due: '2026-12-09' }), row({ id: 'b' })],
+    taskCount: 30,
+    events: [],
+    vaults: ['A'],
+    overdueCount: 0,
+    ready: true,
+    actionsAck: 0
+  }
+  const kept = withoutUndated(block)!
+  assert.deepEqual(kept.tasks.map((t) => t.id), ['a'])
+  assert.equal(kept.taskCount, 1)
+  const clean = { ...block, tasks: [row({ id: 'a', due: '2026-12-09' })] }
+  assert.equal(withoutUndated(clean), clean)
+  assert.equal(withoutUndated(null), null)
 })

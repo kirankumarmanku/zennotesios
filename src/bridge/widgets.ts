@@ -57,6 +57,7 @@ import {
   composeToday,
   parseTaskLedger,
   todayRowsForVault,
+  withoutUndated,
   type TaskLedgerEntry,
   type TodayMeetingSource,
   type TodayVaultPart,
@@ -378,7 +379,7 @@ async function buildToday(state: StoreState, now: Date): Promise<WidgetToday | n
     await Promise.all([loadLedger(), loadLastToday(), loadParts()])
     // Until the vaults are listed under the vault now open, which token is
     // whose is not known: rows would go out under the old vault's name.
-    if (!widgetVaultsListed()) return lastToday
+    if (!widgetVaultsListed()) return withoutUndated(lastToday)
     const nowMs = now.getTime()
     const todayIso = toIsoDateLocal(now)
     const tomorrowIso = toIsoDateLocal(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1))
@@ -463,7 +464,7 @@ async function buildToday(state: StoreState, now: Date): Promise<WidgetToday | n
     }
     if (partsChanged) savePartsSoon()
 
-    if (missing && lastToday) return lastToday
+    if (missing && lastToday) return withoutUndated(lastToday)
     const block = composeToday(
       used,
       { todayIso, tomorrowIso, from: from.getTime(), to: to.getTime() },

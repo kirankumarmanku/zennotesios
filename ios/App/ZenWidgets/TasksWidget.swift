@@ -1,9 +1,10 @@
 import SwiftUI
 import WidgetKit
 
-/// The Today widget, after the older Zotly app's: every open task from every
-/// vault on the phone (src/bridge/widget-today.ts builds the list): due
-/// today and overdue first, then due later soonest first, then undated newest first,
+/// The Today widget, after the older Zotly app's: open tasks from every
+/// vault on the phone (src/bridge/widget-today.ts builds the list), by
+/// Home's rule: due today and overdue, or with none, what is coming up;
+/// never a task with no day,
 /// and below them the day's calendar events. A circle ticks a task (iOS 17;
 /// the tap is logged and the app writes it, WidgetActionLog), a row opens
 /// the task's line in its note, switching vault when it is in another, and
@@ -62,7 +63,7 @@ struct TasksWidget: Widget {
             TasksWidgetView(entry: entry)
         }
         .configurationDisplayName("Today")
-        .description("Open tasks from all your vaults, due today first, then today's events.")
+        .description("Tasks due today from all your vaults, or what is coming up, then today's events.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
@@ -84,6 +85,15 @@ enum TodayOrder {
             if a.element.createdAt != b.element.createdAt { return a.element.createdAt > b.element.createdAt }
             return a.offset < b.offset
         }.map(\.element)
+    }
+
+    /// Home's rule (the app's HomeView, widget-today.ts homeRuleTasks): what
+    /// is due today or overdue, and with nothing due, what is coming up on a
+    /// later day. A task with no day never shows, even from an older snapshot.
+    static func shown(_ tasks: [WidgetTodayTask], today: String) -> [WidgetTodayTask] {
+        let dated = ordered(tasks.filter { $0.due != nil }, today: today)
+        let dueNow = dated.filter { ($0.due ?? "") <= today }
+        return dueNow.isEmpty ? dated : dueNow
     }
 
     /// Whole days from `today` to `iso` (negative when past).
@@ -128,7 +138,14 @@ struct TasksWidgetView: View {
     private var todayIso: String { WidgetFormat.isoDate(entry.date) }
     private var showVaults: Bool { (data?.vaults?.count ?? 1) > 1 && family != .systemSmall }
 
-    private var tasks: [WidgetTodayTask] { TodayOrder.ordered(data?.tasks ?? [], today: todayIso) }
+    private var tasks: [WidgetTodayTask] { TodayOrder.shown(data?.tasks ?? [], today: todayIso) }
+    /// Tasks the list stands for, past the rows that fit. The snapshot keeps
+    /// every task due by tomorrow, so while anything is due the rows are the
+    /// whole count; otherwise it is every dated task (all coming up).
+    private var listCount: Int {
+        let dueNow = tasks.contains { ($0.due ?? "") <= todayIso }
+        return dueNow ? tasks.count : max(tasks.count, data?.taskCount ?? 0)
+    }
     private var events: [WidgetTodayEvent] { TodayOrder.upcoming(data?.events ?? [], now: entry.date) }
 
     /// Rows that fit, as in the older widget: tasks first, events below.
@@ -152,7 +169,7 @@ struct TasksWidgetView: View {
         let fit = budget
         let shownTasks = Array(tasks.prefix(fit.tasks))
         let shownEvents = Array(events.prefix(fit.events))
-        let hidden = max(0, (data?.taskCount ?? tasks.count) - shownTasks.count)
+        let hidden = max(0, listCount - shownTasks.count)
         VStack(alignment: .leading, spacing: 2) {
             header(p)
             if shownTasks.isEmpty && shownEvents.isEmpty {
@@ -189,7 +206,7 @@ struct TasksWidgetView: View {
 
     private func header(_ p: WidgetPalette) -> some View {
         let overdue = tasks.filter { isOverdue($0) }.count
-        let open = data?.taskCount ?? 0
+        let open = listCount
         return HStack(spacing: 6) {
             Text("Today")
                 .font(.system(size: 15, weight: .bold))

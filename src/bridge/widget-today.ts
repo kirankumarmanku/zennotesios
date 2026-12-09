@@ -25,6 +25,8 @@
  */
 
 import { completeRecurringTaskAtLine, repeatRuleOfLine } from '@zennotes/shared-domain/task-recurrence'
+import { taskDay } from '@zennotes/shared-domain/task-planning'
+import type { VaultTask } from '@zennotes/bridge-contract/tasks'
 
 /** Rows the snapshot carries. The large widget shows about eight; the rest
  *  leave room for tomorrow's tasks to move up at midnight and for ticks. */
@@ -83,6 +85,14 @@ export interface WidgetToday {
   actionsAck: number
 }
 
+/** A block saved by an older build can hold rows with no day; they stay
+ *  off the widget. The count left is the rows kept. */
+export function withoutUndated(block: WidgetToday | null): WidgetToday | null {
+  if (!block || block.tasks.every((t) => t.due !== null)) return block
+  const tasks = block.tasks.filter((t) => t.due !== null)
+  return { ...block, tasks, taskCount: tasks.length }
+}
+
 /** What the selectors need from a task, wherever it was read. */
 export interface TodayTaskSource {
   id: string
@@ -99,6 +109,9 @@ export interface TodayTaskSource {
   inProgress: boolean
   waiting: boolean
   due?: string
+  dueInferred?: boolean
+  /** A file task's planned day (frontmatter `scheduled`). */
+  scheduled?: string
   priority?: string
   kind?: 'inline' | 'file'
   fields?: Readonly<Record<string, string>>
@@ -142,6 +155,42 @@ export function dailyNoteDue(
   if (!dailyNotes?.enabled || dailyNotes.tasksDueOnNoteDate === false) return null
   if (folder !== 'inbox') return null
   return isIsoDate(title) ? title : null
+}
+
+/**
+ * The day a task sits on, as Home and the app's Tasks list place it
+ * (core's `taskDay`): its planned day (`@scheduled:`), today for a missed
+ * one, and otherwise its deadline, written on the line or taken from the
+ * daily note it sits in. Null for a task with none of these.
+ */
+export function widgetTaskDay(
+  t: TodayTaskSource,
+  todayIso: string,
+  dailyNotes: { enabled?: boolean; tasksDueOnNoteDate?: boolean } | undefined
+): string | null {
+  const fromNote = t.due ? undefined : dailyNoteDue(t.noteTitle, t.noteFolder, dailyNotes) ?? undefined
+  const task = {
+    ...t,
+    tags: [],
+    due: t.due ?? fromNote,
+    dueInferred: t.dueInferred || fromNote !== undefined
+  } as unknown as VaultTask
+  return taskDay(task, todayIso) ?? null
+}
+
+/** Home's rule (HomeView, home-today.ts homeTaskList): what is due today or
+ *  overdue, and with nothing due, what is coming up on a later day. Never a
+ *  task without a day. The widget applies it again at render time
+ *  (TasksWidget.swift TodayOrder.shown), since "today" moves at midnight. */
+export function homeRuleTasks<T extends OrderableTask>(tasks: readonly T[], todayIso: string): T[] {
+  const dated = orderTodayTasks(tasks.filter((t) => t.due !== null), todayIso)
+  const now = dated.filter((t) => t.due! <= todayIso)
+  return now.length > 0 ? now : dated
+}
+
+function isoDay(ms: number): string {
+  const d = new Date(ms)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
 function isIsoDate(value: string): boolean {
@@ -552,6 +601,7 @@ export interface TodayVaultInput<T extends TodayTaskSource> {
 export function todayRowsForVault<T extends TodayTaskSource>(
   input: TodayVaultInput<T>
 ): { rows: WidgetTodayTask[]; entry: TaskLedgerEntry; changed: boolean } {
+  const todayIso = isoDay(input.now)
   const created = new Map(input.notes.map((n) => [n.path, n.createdAt]))
   const open = openTodayTasks(input.tasks, new Set(created.keys()), input.showArchived)
   const stamps = stampTaskCreation(
@@ -571,8 +621,8 @@ export function todayRowsForVault<T extends TodayTaskSource>(
   const before = input.ledger ? JSON.stringify(input.ledger.seen) : null
   const changed = before !== JSON.stringify(stamps.entry.seen)
   const entry: TaskLedgerEntry = { seen: stamps.entry.seen, at: changed ? input.now : (input.ledger?.at ?? input.now) }
-  // A task shows only with a due day: written on its line, or the day of the
-  // daily note it sits in. Undated tasks from any other note stay in the app's
+  // A task shows only with a day: planned, written on its line, or the day
+  // of the daily note it sits in. Undated tasks from any other note stay in the app's
   // Tasks view (Kiran, 2026-12-08: they cluttered the widget). They are still
   // stamped above, so one that gets a date later keeps when it was first seen.
   const rows = open.map((t, i): WidgetTodayTask => {
@@ -584,7 +634,7 @@ export function todayRowsForVault<T extends TodayTaskSource>(
       vaultName: input.vaultName,
       noteTitle: t.noteTitle,
       content: displayContent(t.content),
-      due: t.due ?? dailyNoteDue(t.noteTitle, t.noteFolder, input.dailyNotes),
+      due: widgetTaskDay(t, todayIso, input.dailyNotes),
       inProgress: t.inProgress,
       priority: t.priority ?? null,
       createdAt: stamps.created[i]!,
