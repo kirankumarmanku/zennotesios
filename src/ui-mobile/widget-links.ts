@@ -3,6 +3,9 @@
  * WidgetTheme.swift's ZenLinks builds them; deep-links.ts runs them):
  *
  *   zennotes://new                     create a note in the Inbox and open it
+ *   zennotes://quick                   create a Quick Note and open it (the
+ *                                      Shortcuts action, the Control Center
+ *                                      control and the app icon's quick action)
  *   zennotes://open?path=<enc>         open a note by vault-relative path
  *   zennotes://task?id=<enc>&path=<enc>[&vault=<enc>]
  *                                      jump to a task line (VaultTask id); the
@@ -26,6 +29,7 @@
  */
 export type WidgetLink =
   | { kind: 'new' }
+  | { kind: 'quick' }
   | { kind: 'open'; path: string }
   | { kind: 'task'; id: string; path: string; vault?: string }
   | { kind: 'tasks' }
@@ -76,6 +80,8 @@ export function parseWidgetLink(raw: string): WidgetLink | null {
   switch (action) {
     case 'new':
       return { kind: 'new' }
+    case 'quick':
+      return { kind: 'quick' }
     case 'tasks':
       return { kind: 'tasks' }
     case 'home':

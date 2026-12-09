@@ -19,6 +19,7 @@ class ZNViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(CloudFilesPlugin())
         bridge?.registerPluginInstance(BackgroundSyncPlugin())
         bridge?.registerPluginInstance(DeviceCalendarsPlugin())
+        bridge?.registerPluginInstance(KeepAwakePlugin())
         hideScrollEdgeEffects()
     }
 
