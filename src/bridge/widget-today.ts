@@ -4,8 +4,8 @@
  * phone, then the day's calendar events, as the older Zotly app's Today
  * widget showed them.
  *
- * Which tasks: only those with a due day, written on the line or taken from
- * the daily note they sit in (Kiran, 2026-12-08). Order, as Kiran asked for
+ * Which tasks: only those with a due date of their own, on the line or in
+ * the note's frontmatter (Kiran, 2026-12-10); not a daily note's tasks. Order, as Kiran asked for
  * it: tasks due today (and overdue) first, then tasks due later, soonest
  * first (undated rows, which no longer reach the widget, would come last,
  * newest first by when they were created). The widget sorts again at
@@ -158,24 +158,14 @@ export function dailyNoteDue(
 }
 
 /**
- * The day a task sits on, as Home and the app's Tasks list place it
- * (core's `taskDay`): its planned day (`@scheduled:`), today for a missed
- * one, and otherwise its deadline, written on the line or taken from the
- * daily note it sits in. Null for a task with none of these.
+ * The day a task with a due date of its own sits on, as Home and the app's
+ * Tasks list place it (core's `taskDay`). Null for every other task: Kiran
+ * wants only tasks with a due date on Home and the widget (2026-12-10), so a
+ * task that only sits in a daily note, or has only a planned day, stays off.
  */
-export function widgetTaskDay(
-  t: TodayTaskSource,
-  todayIso: string,
-  dailyNotes: { enabled?: boolean; tasksDueOnNoteDate?: boolean } | undefined
-): string | null {
-  const fromNote = t.due ? undefined : dailyNoteDue(t.noteTitle, t.noteFolder, dailyNotes) ?? undefined
-  const task = {
-    ...t,
-    tags: [],
-    due: t.due ?? fromNote,
-    dueInferred: t.dueInferred || fromNote !== undefined
-  } as unknown as VaultTask
-  return taskDay(task, todayIso) ?? null
+export function widgetTaskDay(t: TodayTaskSource, todayIso: string): string | null {
+  if (!t.due || t.dueInferred) return null
+  return taskDay({ ...t, tags: [] } as unknown as VaultTask, todayIso) ?? null
 }
 
 /** Home's rule (HomeView, home-today.ts homeTaskList): what is due today or
@@ -621,10 +611,9 @@ export function todayRowsForVault<T extends TodayTaskSource>(
   const before = input.ledger ? JSON.stringify(input.ledger.seen) : null
   const changed = before !== JSON.stringify(stamps.entry.seen)
   const entry: TaskLedgerEntry = { seen: stamps.entry.seen, at: changed ? input.now : (input.ledger?.at ?? input.now) }
-  // A task shows only with a day: planned, written on its line, or the day
-  // of the daily note it sits in. Undated tasks from any other note stay in the app's
-  // Tasks view (Kiran, 2026-12-08: they cluttered the widget). They are still
-  // stamped above, so one that gets a date later keeps when it was first seen.
+  // A task shows only with a due date of its own (widgetTaskDay); the rest
+  // stay in the app's Tasks view. They are still stamped above, so one that
+  // gets a date later keeps when it was first seen.
   const rows = open.map((t, i): WidgetTodayTask => {
     const ticked = input.ticked(t)
     return {
@@ -634,7 +623,7 @@ export function todayRowsForVault<T extends TodayTaskSource>(
       vaultName: input.vaultName,
       noteTitle: t.noteTitle,
       content: displayContent(t.content),
-      due: widgetTaskDay(t, todayIso, input.dailyNotes),
+      due: widgetTaskDay(t, todayIso),
       inProgress: t.inProgress,
       priority: t.priority ?? null,
       createdAt: stamps.created[i]!,
