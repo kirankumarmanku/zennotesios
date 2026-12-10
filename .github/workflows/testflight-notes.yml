@@ -1,0 +1,53 @@
+name: TestFlight notes
+
+# Sets What to Test on an uploaded TestFlight build from
+# release-notes/testflight/<build>.txt, without a new build. Runs when such a file is
+# pushed to main, or by hand for one build from Actions > TestFlight notes. New builds
+# get their notes in testflight.yml.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "release-notes/testflight/**"
+  workflow_dispatch:
+    inputs:
+      build:
+        description: "Build number, like 1044"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  notes:
+    name: Set What to Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Set What to Test
+        env:
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          BUILD_INPUT: ${{ inputs.build }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -n "${BUILD_INPUT}" ]; then
+            builds="${BUILD_INPUT}"
+          else
+            builds="$(git diff --name-only --diff-filter=AM "${BEFORE}" "${GITHUB_SHA}" -- release-notes/testflight \
+              | sed -n 's#^release-notes/testflight/\([0-9][0-9]*\)\.txt$#\1#p')"
+          fi
+          for build in ${builds}; do
+            node tooling/testflight-notes.mjs --build "${build}" --wait 5
+          done

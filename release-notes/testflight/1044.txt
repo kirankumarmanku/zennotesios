@@ -1,0 +1,5 @@
+Quick Note
+- Open a Quick note. The bar under its title has a vault chip, a calendar button and a pin.
+- Vault chip: pick a vault, and a new Quick note starts there.
+- Calendar button: shows today's calendar and your tasks that have a due date. Tap a task to open it, or tick its box to finish it.
+- Pin: Zotly opens on your latest Quick note at launch. It is the same as Settings > Start screen > Quick Note.

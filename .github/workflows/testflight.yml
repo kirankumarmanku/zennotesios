@@ -7,6 +7,11 @@ on:
   push:
     branches:
       - main
+    # A push that only changes release notes sets an uploaded build's What to Test
+    # (testflight-notes.yml) and builds nothing.
+    paths-ignore:
+      - "release-notes/**"
+      - ".github/workflows/testflight-notes.yml"
   workflow_dispatch:
 
 # One upload at a time. A run already uploading is never cancelled (a half-finished upload
@@ -18,6 +23,8 @@ concurrency:
 
 permissions:
   contents: read
+  # The notes job reads the last successful run, to list the commits since it.
+  actions: read
 
 jobs:
   upload:
@@ -27,6 +34,8 @@ jobs:
     # leaves Kiran's own Xcode choice, keychains, profiles and App Store Connect keys as they were.
     runs-on: [self-hosted, macOS, ARM64, zotly]
     timeout-minutes: 60
+    outputs:
+      build: ${{ steps.upload.outputs.build }}
     steps:
       # Fail here, not four steps later on an inscrutable Security.framework error.
       - name: Check the required secrets and variables exist
@@ -134,10 +143,14 @@ jobs:
       # higher number, whichever branch or commit it builds. Builds up to 415 were numbered by
       # commit count.
       - name: Build, archive, export and upload
+        id: upload
         env:
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
-        run: BUILD_NUMBER="$((1000 + GITHUB_RUN_NUMBER))" bash scripts/testflight.sh
+        run: |
+          BUILD_NUMBER="$((1000 + GITHUB_RUN_NUMBER))"
+          echo "build=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+          BUILD_NUMBER="${BUILD_NUMBER}" bash scripts/testflight.sh
 
       - name: Clean up secrets from the runner
         if: always()
@@ -163,3 +176,34 @@ jobs:
           else
             echo "No export log: the run failed before or during archiving."
           fi
+
+  # What to Test on the build: release-notes/testflight/<build>.txt, or the commits since the
+  # last successful run. On GitHub's Linux runner, so Kiran's Mac is free while Apple processes
+  # the build. A failure here leaves the build as it is.
+  notes:
+    name: Set What to Test
+    needs: upload
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Set What to Test
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          BUILD: ${{ needs.upload.outputs.build }}
+        run: |
+          since="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/testflight.yml/runs?branch=main&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // empty' || true)"
+          echo "Last successful TestFlight run built ${since:-nothing yet}."
+          node tooling/testflight-notes.mjs --build "${BUILD}" --since "${since}" --wait 20
