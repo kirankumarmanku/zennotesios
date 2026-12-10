@@ -32,3 +32,11 @@ test('home persists; the default removes the key', () => {
   assert.equal(store.has(START_SCREEN_KEY), false)
   assert.equal(getStartScreen(), 'last')
 })
+
+test('quick persists, for the Quick Note pin', () => {
+  setStartScreen('quick')
+  assert.equal(store.get(START_SCREEN_KEY), 'quick')
+  assert.equal(getStartScreen(), 'quick')
+  setStartScreen('last')
+  assert.equal(getStartScreen(), 'last')
+})

@@ -32,6 +32,8 @@ import { MobileDrawer } from './MobileDrawer'
 import { isDrawerOpen, setDrawerOpen, useDrawerOpen } from './drawer-state'
 import { goHome } from './nav'
 import { getStartScreen, setStartScreen, type StartScreen } from './start-screen'
+import { useQuickNoteBar } from './QuickNoteBar'
+import { latestQuickNotePath } from './quick-note-landing'
 import { useYouTubeLiteEmbeds } from './youtube-embed-shim'
 import { useAtlasTouchGestures } from './atlas-touch-shim'
 import { VaultsSheet, promptNewVault } from './MobileDrawer'
@@ -796,8 +798,14 @@ function usePhoneLayoutBoot(): void {
       // anything else keeps the restored note/view on screen. `null` — the
       // witness read somehow still in flight — falls back to Home, the
       // pre-#2 behavior, rather than guessing a note. The Start screen
-      // setting (start-screen.ts) overrides all of that with Home.
-      if (persistedHome !== false || getStartScreen() === 'home') goHome()
+      // setting (start-screen.ts) overrides all of that with Home, or with
+      // the latest Quick note when Quick Note is pinned.
+      const startScreen = getStartScreen()
+      if (startScreen === 'quick' && !localStorage.getItem(WELCOME_PENDING_KEY)) {
+        void landInQuickNote().catch(reportActionError)
+        return
+      }
+      if (persistedHome !== false || startScreen === 'home') goHome()
       // First run only: land IN the seeded welcome note (reading mode — no
       // keyboard) instead of on a Home screen with nothing to do. Home stays
       // one Back tap away. The pane mode is set through the store before the
@@ -812,6 +820,35 @@ function usePhoneLayoutBoot(): void {
     return () => unsub()
   }, [])
 }
+
+/**
+ * Start on Quick Note: open the latest Quick note, or start one when the
+ * vault has none. The note index can still be loading at the landing, so it
+ * waits a little for notes before deciding the vault has no Quick note;
+ * deciding early would start a new note on every launch.
+ */
+async function landInQuickNote(): Promise<void> {
+  const notesReady = (): boolean => getShellSnapshot().notes.length > 0 && isMobileNoteIndexReady()
+  if (!notesReady()) {
+    await new Promise<void>((resolve) => {
+      const timer = window.setTimeout(done, QUICK_LANDING_WAIT_MS)
+      const unsub = subscribeShell(() => {
+        if (notesReady()) done()
+      })
+      function done(): void {
+        window.clearTimeout(timer)
+        unsub()
+        resolve()
+      }
+    })
+  }
+  const quick = latestQuickNotePath(getShellSnapshot().notes)
+  if (quick) await openNote(quick)
+  else if (getShellSnapshot().notes.length > 0) await runAppCommand('note.new.quick')
+  else goHome()
+}
+
+const QUICK_LANDING_WAIT_MS = 3000
 
 /** Resolves once the landing has nothing left to load: at once for Home or
  *  a view, and for a note once its editor is on screen (or at the cap). */
@@ -2952,7 +2989,8 @@ function SettingsLayoutRow(): React.JSX.Element {
 
 const START_SCREEN_CHOICES: Array<{ value: StartScreen; label: string }> = [
   { value: 'last', label: 'Where I left off' },
-  { value: 'home', label: 'Home' }
+  { value: 'home', label: 'Home' },
+  { value: 'quick', label: 'Quick Note' }
 ]
 
 /**
@@ -2973,7 +3011,9 @@ function SettingsStartScreenRow(): React.JSX.Element {
         <div className="zn-settings-layout-desc">
           {value === 'home'
             ? 'Opening the app lands on Home. Switching to another app and back keeps your place.'
-            : 'Opening the app returns to the note or view you left. Choose Home to start fresh every time.'}
+            : value === 'quick'
+              ? 'Opening the app lands in your latest Quick note, or a new one. The pin on a Quick note sets this too.'
+              : 'Opening the app returns to the note or view you left. Choose Home to start fresh every time.'}
         </div>
       </div>
       <div className="zn-settings-layout-seg" role="radiogroup" aria-label="Start screen">
@@ -3252,6 +3292,7 @@ function MobileShellRoot(): React.JSX.Element {
   useYouTubeLiteEmbeds()
   useVaultSettingsRows()
   useHomeVaultChip()
+  useQuickNoteBar()
   useSidebarCommandsEntry()
   useLayoutSettingsRow()
   useCloudSettingsRow()

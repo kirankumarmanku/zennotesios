@@ -9,19 +9,24 @@
  * away and back is not a launch and never moves the user — the landing
  * logic in usePhoneLayoutBoot runs once per process.
  *
+ * 'quick' (Kiran, 2026-12-10: Quick Note's pin, "always pin") lands in the
+ * latest Quick note, or a new one when the vault has none. The Quick Note
+ * bar's pin button and the Settings card both set it.
+ *
  * Read lazily, like gestures.ts; the Settings card writes through
  * setStartScreen and the next launch picks it up. The default removes the
  * key so a fresh install and a reset look identical.
  */
 import { START_SCREEN_KEY } from '../viewport.ts'
 
-export type StartScreen = 'last' | 'home'
+export type StartScreen = 'last' | 'home' | 'quick'
 
 export const DEFAULT_START_SCREEN: StartScreen = 'last'
 
 export function getStartScreen(): StartScreen {
   try {
-    return localStorage.getItem(START_SCREEN_KEY) === 'home' ? 'home' : DEFAULT_START_SCREEN
+    const value = localStorage.getItem(START_SCREEN_KEY)
+    return value === 'home' || value === 'quick' ? value : DEFAULT_START_SCREEN
   } catch {
     return DEFAULT_START_SCREEN
   }
