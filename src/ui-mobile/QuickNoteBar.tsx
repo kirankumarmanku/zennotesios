@@ -6,7 +6,8 @@
  *   Quick note there; the note on screen stays saved where it is, as the
  *   Mac does with a note that already exists.
  * - Calendar and tasks: the Mac's side view (app-core's QuickSidePanel),
- *   as a sheet, since a phone has no room beside the note.
+ *   as a sheet, since a phone has no room beside the note. A meeting's
+ *   Create note (2026-12-11) makes that meeting's note and opens it.
  * - Pin: "Start on Quick Note". A phone has no floating window to keep on
  *   top, so pinning means every cold launch opens the latest Quick note
  *   (start-screen.ts 'quick'). Tapping it again goes back to where you left.
@@ -18,17 +19,16 @@ import React, { useEffect, useState } from 'react'
 import ReactDOM from 'react-dom/client'
 import { createPortal } from 'react-dom'
 import { getShellSnapshot, subscribeShell, useShellSnapshot } from '@zennotes/app-core/shell'
-import { useWorkspaceSnapshot, openLocalVault } from '@zennotes/app-core/workspace'
-import { QuickSidePanel } from '@zennotes/app-core/calendar'
+import { openLocalVault } from '@zennotes/app-core/workspace'
+import { Keyboard } from '@capacitor/keyboard'
+import { QuickSidePanel, openMeetingNote } from '@zennotes/app-core/calendar'
 import { openTask, setTaskChecked } from '@zennotes/app-core/tasks'
 import { runAppCommand } from '@zennotes/app-core/commands'
 import {
-  currentExternalVaultRoot,
-  currentVaultFolderName,
+  isCurrentVaultEntry,
   listSwitchableVaults,
   type MobileVaultEntry
 } from '../bridge/mobile-bridge'
-import { getStoragePref } from '../bridge/icloud'
 import { getStartScreen, setStartScreen } from './start-screen'
 import { reportActionError } from './workspace-context'
 import { isPhoneViewport as isPhoneWidth } from '../viewport'
@@ -40,6 +40,15 @@ function QuickNoteBar(): React.JSX.Element | null {
   const [sheet, setSheet] = useState<Sheet>('none')
   const [pinned, setPinned] = useState(() => getStartScreen() === 'quick')
   if (shell.selectedNote?.folder !== 'quick') return null
+
+  // Same as the app's own sheets: a Quick note is usually open with the
+  // keyboard up, and WKWebView leaves it up under a sheet, where it takes
+  // the taps meant for the sheet's rows.
+  const openSheet = (next: Sheet): void => {
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
+    void Keyboard.hide().catch(() => {})
+    setSheet(next)
+  }
 
   const togglePin = (): void => {
     const next = !pinned
@@ -54,7 +63,7 @@ function QuickNoteBar(): React.JSX.Element | null {
           type="button"
           className="zn-quick-note-chip"
           aria-label={`Vault: ${shell.vault?.name ?? 'ZenNotes'}. Start a Quick note in another vault`}
-          onClick={() => setSheet('vaults')}
+          onClick={() => openSheet('vaults')}
         >
           <span className="zn-truncate">{shell.vault?.name ?? 'ZenNotes'}</span>
           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -66,7 +75,7 @@ function QuickNoteBar(): React.JSX.Element | null {
           type="button"
           className="zn-quick-note-btn"
           aria-label="Calendar and tasks"
-          onClick={() => setSheet('side')}
+          onClick={() => openSheet('side')}
         >
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" />
@@ -93,32 +102,47 @@ function QuickNoteBar(): React.JSX.Element | null {
   )
 }
 
+/**
+ * Switch to another vault and start a Quick note there. The new vault
+ * restores its own last note once it opens, so the Quick note waits for
+ * that (a few seconds at most); starting it sooner lets the restore open
+ * over it, and the switch looks like it did nothing.
+ */
+export async function startQuickNoteInVault(root: string): Promise<void> {
+  await openLocalVault(root)
+  const settled = (): boolean => getShellSnapshot().workspaceRestored
+  if (!settled()) {
+    await new Promise<void>((resolve) => {
+      const timer = window.setTimeout(done, VAULT_SETTLE_WAIT_MS)
+      const unsub = subscribeShell(() => {
+        if (settled()) done()
+      })
+      function done(): void {
+        window.clearTimeout(timer)
+        unsub()
+        resolve()
+      }
+    })
+  }
+  await runAppCommand('note.new.quick')
+}
+
+const VAULT_SETTLE_WAIT_MS = 4000
+
 function QuickVaultSheet({ onClose }: { onClose: () => void }): React.JSX.Element {
-  const { mode } = useWorkspaceSnapshot()
   const currentName = useShellSnapshot().vault?.name ?? null
   const [entries, setEntries] = useState<MobileVaultEntry[] | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   useEffect(() => {
     void listSwitchableVaults()
       .then(setEntries)
       .catch(() => setEntries([]))
   }, [])
-  const tier = mode === 'remote' ? 'remote' : getStoragePref()
-  const folder = currentVaultFolderName()
-  const isCurrent = (e: MobileVaultEntry): boolean =>
-    tier === e.tier && e.name === folder && (e.tier !== 'external' || e.root === currentExternalVaultRoot())
 
+  // The sheet closes before the switch: this bar hides while the vault
+  // changes (no Quick note is open then), which would take the sheet with it.
   const pick = (entry: MobileVaultEntry): void => {
-    setBusy(true)
-    setError('')
-    void openLocalVault(entry.root)
-      .then(() => runAppCommand('note.new.quick'))
-      .then(() => onClose())
-      .catch((err: unknown) => {
-        setError(String((err as Error)?.message ?? err))
-        setBusy(false)
-      })
+    onClose()
+    void startQuickNoteInVault(entry.root).catch(reportActionError)
   }
 
   return (
@@ -128,13 +152,11 @@ function QuickVaultSheet({ onClose }: { onClose: () => void }): React.JSX.Elemen
         <div className="zn-mobile-sheet-title">New Quick note in</div>
         <div className="zn-mobile-sheet-scroll">
           <p className="zn-mobile-sheet-note">This note stays saved where it is.</p>
-          {busy && <p className="zn-mobile-sheet-note">Opening…</p>}
-          {error && <p className="zn-mobile-sheet-note zn-danger">{error}</p>}
           {entries === null && <p className="zn-mobile-sheet-note">Looking for vaults…</p>}
-          {entries !== null && !busy && (
+          {entries !== null && (
             <div className="zn-mobile-sheet-group">
               {entries.map((entry) => {
-                const current = isCurrent(entry)
+                const current = isCurrentVaultEntry(entry)
                 return (
                   <button
                     key={entry.root}
@@ -172,6 +194,14 @@ function QuickSideSheet({ onClose }: { onClose: () => void }): React.JSX.Element
           }}
           onToggleTask={async (task) => {
             await setTaskChecked(task.id, task.rawText, true).catch(reportActionError)
+          }}
+          onOpenMeeting={async (meeting) => {
+            // Opens the meeting's note, making it first if there is none.
+            const opened = await openMeetingNote(meeting).catch((err: unknown) => {
+              reportActionError(err)
+              return false
+            })
+            if (opened) onClose()
           }}
         />
       </div>
