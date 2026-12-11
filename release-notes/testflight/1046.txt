@@ -1,0 +1,3 @@
+Quick Note
+- Vault chip: picking another vault now switches to it and starts a new Quick note there. The keyboard used to stay up under the list and catch the taps.
+- Calendar button: each meeting has Create note. It makes a note for that meeting in Meetings and opens it. When the note already exists, it says Open note.
