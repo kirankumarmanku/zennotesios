@@ -8,6 +8,7 @@
  * - Calendar and tasks: the Mac's side view (app-core's QuickSidePanel),
  *   as a sheet, since a phone has no room beside the note. A meeting's
  *   Create note (2026-12-11) makes that meeting's note and opens it.
+ * - Add a task: a new empty task under the line you're on (2026-12-12).
  * - Pin: "Start on Quick Note". A phone has no floating window to keep on
  *   top, so pinning means every cold launch opens the latest Quick note
  *   (start-screen.ts 'quick'). Tapping it again goes back to where you left.
@@ -24,6 +25,7 @@ import { Keyboard } from '@capacitor/keyboard'
 import { QuickSidePanel, openMeetingNote } from '@zennotes/app-core/calendar'
 import { openTask, setTaskChecked } from '@zennotes/app-core/tasks'
 import { runAppCommand } from '@zennotes/app-core/commands'
+import { runEditorCommand } from '@zennotes/app-core/editor'
 import {
   isCurrentVaultEntry,
   listSwitchableVaults,
@@ -71,6 +73,25 @@ function QuickNoteBar(): React.JSX.Element | null {
           </svg>
         </button>
         <span className="zn-quick-note-bar-spacer" />
+        {/* Add a task (Kiran, 2026-12-12): a new empty task under the line
+            you're on, with the caret in it. Pressing doesn't take focus from
+            the note, so the keyboard stays up. */}
+        <button
+          type="button"
+          className="zn-quick-note-btn"
+          aria-label="Add a task"
+          data-quick-add-task
+          onPointerDown={(e) => e.preventDefault()}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            runEditorCommand('new-task')
+          }}
+        >
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3.5" y="3.5" width="12" height="12" rx="2.5" />
+            <path d="m6.5 9.5 2 2 4-4M18.5 14.5v6M15.5 17.5h6" />
+          </svg>
+        </button>
         <button
           type="button"
           className="zn-quick-note-btn"
