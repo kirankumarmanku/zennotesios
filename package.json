@@ -50,11 +50,11 @@
     "@zennotes/portable-vault": "file:vendor/zennotes/zennotes-portable-vault-2.99.0-boundaries.hb64f751144d5fe3b.tgz",
     "@zennotes/shared-domain": "file:vendor/zennotes/zennotes-shared-domain-2.99.0-boundaries.hb64f751144d5fe3b.tgz",
     "codemirror": "^6.0.1",
-    "dompurify": "^3.4.18",
+    "dompurify": "^3.5.1",
     "function-plot": "^1.26.0",
     "gray-matter": "^4.0.3",
     "highlight.js": "^11.12.0",
-    "jsxgraph": "^1.14.3",
+    "jsxgraph": "^1.14.4",
     "katex": "^0.19.1",
     "mermaid": "^11.4.1",
     "react": "^18.3.1",
@@ -80,14 +80,14 @@
     "@types/node": "^22.20.7",
     "@types/react": "^18.3.17",
     "@types/react-dom": "^18.3.5",
-    "@vitejs/plugin-react": "^6.2.1",
+    "@vitejs/plugin-react": "^6.3.1",
     "autoprefixer": "^10.7.1",
     "esbuild": "^0.28.2",
     "harper.js": "^2.13.0",
     "postcss": "^8.5.34",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.2",
-    "vite": "^8.4.0"
+    "vite": "^8.4.1"
   },
   "overrides": {
     "@excalidraw/excalidraw": {
