@@ -1,0 +1,4 @@
+S3 sync
+- Settings shows what sync is doing: "Syncing…" as soon as a run starts, even before files move, and when it started if it runs long.
+- A sync that fails now always leaves its reason in Settings, next to the time of the last sync that worked.
+- If this iPhone has lost the bucket's secret key, Settings says the vault isn't syncing and asks you to paste it again.
