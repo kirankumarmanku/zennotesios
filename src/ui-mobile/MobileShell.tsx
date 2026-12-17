@@ -31,7 +31,7 @@ import { captureMobileWorkspace, reportActionError } from './workspace-context'
 import { MobileDrawer } from './MobileDrawer'
 import { isDrawerOpen, setDrawerOpen, useDrawerOpen } from './drawer-state'
 import { goHome } from './nav'
-import { getStartScreen, setStartScreen, type StartScreen } from './start-screen'
+import { createRestoreLanding, getStartScreen, setStartScreen, type StartScreen } from './start-screen'
 import { useQuickNoteBar } from './QuickNoteBar'
 import { latestQuickNotePath } from './quick-note-landing'
 import { useYouTubeLiteEmbeds } from './youtube-embed-shim'
@@ -40,6 +40,7 @@ import { VaultsSheet, promptNewVault } from './MobileDrawer'
 import {
   activeVaultStateKey,
   currentExternalVaultRoot,
+  activeVault,
   isMobileNoteIndexReady,
   listSwitchableVaults,
   type MobileVaultEntry
@@ -746,7 +747,7 @@ function usePhoneLayoutBoot(): void {
   useEffect(() => {
     if (!isPhoneWidth()) return
     let wasRestored = false
-    let firstLanding = true
+    const restoreLanding = createRestoreLanding()
     // On an iPad the whole shell remounts when a Split View resize crosses
     // the phone-layout boundary (MobileShellGate). That remount must close
     // the desktop-sized panels — they don't fit — but it is NOT a launch:
@@ -786,11 +787,12 @@ function usePhoneLayoutBoot(): void {
       // Panels close, and daily/weekly notes must not auto-summon the
       // calendar over a phone-sized editor (it's one tap away in •••).
       configureWorkspacePresentation({ sidebarVisible: false, noteListVisible: false, automaticCalendar: false })
-      if (!firstLanding) {
+      const landing = restoreLanding(activeVault())
+      if (landing === 'preserve') return
+      if (landing === 'home') {
         goHome()
         return
       }
-      firstLanding = false
       if (flipRemount) return
       launchLandingDone = true
       // Cold launch: land where the user left (#2). A persisted null
@@ -1603,6 +1605,7 @@ const DESKTOP_ONLY_COMMAND_TITLES = [
  *  Bar would change nothing: the phone draws its strip only while Cloud needs
  *  attention (its Settings row hides in mobile.css for the same reason). */
 const PHONE_LAYOUT_HIDDEN_COMMAND_TITLES = [
+  'Customize Note Toolbar', // The phone uses the note action sheet instead.
   'Split Right',
   'Split Down',
   'Switch to Split Mode',
