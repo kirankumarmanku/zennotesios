@@ -4,8 +4,9 @@
  * phone, then the day's calendar events, as the older Zotly app's Today
  * widget showed them.
  *
- * Which tasks: only those with a due date of their own, on the line or in
- * the note's frontmatter (Kiran, 2026-12-10); not a daily note's tasks. Order, as Kiran asked for
+ * Which tasks: those with a day (Kiran, 2026-12-19): a due date of their
+ * own, or, when undated, the date of the daily note or the day of the Quick
+ * Note they sit in; undated tasks in other notes stay off. Order, as Kiran asked for
  * it: tasks due today (and overdue) first, then tasks due later, soonest
  * first (undated rows, which no longer reach the widget, would come last,
  * newest first by when they were created). The widget sorts again at
@@ -157,15 +158,44 @@ export function dailyNoteDue(
   return isIsoDate(title) ? title : null
 }
 
+/** The notes context a task's day is read from: its note's creation time
+ *  and title (a Quick Note's day) and the vault's daily-note settings. */
+export interface TaskDayContext {
+  dailyNotes: { enabled?: boolean; tasksDueOnNoteDate?: boolean } | undefined
+  noteCreatedAt?: number
+}
+
+/** The day a Quick Note was made, as core's home-today.ts quickNoteDay reads
+ *  it: a date in its title, else the file's creation time. */
+export function quickNoteDay(title: string, createdAt: number | undefined): string | null {
+  const m = title.match(/\b\d{4}-\d{2}-\d{2}\b/u)
+  if (m && isIsoDate(m[0])) return m[0]
+  return createdAt && Number.isFinite(createdAt) && createdAt > 0 ? isoDay(createdAt) : null
+}
+
 /**
- * The day a task with a due date of its own sits on, as Home and the app's
- * Tasks list place it (core's `taskDay`). Null for every other task: Kiran
- * wants only tasks with a due date on Home and the widget (2026-12-10), so a
- * task that only sits in a daily note, or has only a planned day, stays off.
+ * The day a task sits on, as Home places it (core's home-today.ts
+ * homeDatedTasks, then `taskDay`), Kiran's "effective date" (2026-12-19):
+ * its own due date wins; an undated task in a daily note takes the note's
+ * date, whether or not the vault's "Tasks are due on the note's date" switch
+ * is on; an undated task in a Quick Note takes the day the note was made.
+ * Null for an undated task in any other note: it stays off the widget.
  */
-export function widgetTaskDay(t: TodayTaskSource, todayIso: string): string | null {
-  if (!t.due || t.dueInferred) return null
-  return taskDay({ ...t, tags: [] } as unknown as VaultTask, todayIso) ?? null
+export function widgetTaskDay(t: TodayTaskSource, todayIso: string, ctx?: TaskDayContext): string | null {
+  let due = t.due
+  let inferred = Boolean(t.due && t.dueInferred)
+  if (!due && !t.forwarded) {
+    const daily = ctx?.dailyNotes?.enabled
+      ? dailyNoteDue(t.noteTitle, t.noteFolder, { ...ctx.dailyNotes, tasksDueOnNoteDate: true })
+      : null
+    const made = daily ?? (t.noteFolder === 'quick' ? quickNoteDay(t.noteTitle, ctx?.noteCreatedAt) : null)
+    if (made) {
+      due = made
+      inferred = true
+    }
+  }
+  if (!due) return null
+  return taskDay({ ...t, due, dueInferred: inferred, tags: [] } as unknown as VaultTask, todayIso) ?? null
 }
 
 /** Home's rule (HomeView, home-today.ts homeTaskList): what is due today or
@@ -611,8 +641,8 @@ export function todayRowsForVault<T extends TodayTaskSource>(
   const before = input.ledger ? JSON.stringify(input.ledger.seen) : null
   const changed = before !== JSON.stringify(stamps.entry.seen)
   const entry: TaskLedgerEntry = { seen: stamps.entry.seen, at: changed ? input.now : (input.ledger?.at ?? input.now) }
-  // A task shows only with a due date of its own (widgetTaskDay); the rest
-  // stay in the app's Tasks view. They are still stamped above, so one that
+  // A task shows only with a day (widgetTaskDay: its own due date, or a daily
+  // note's or Quick Note's date); the rest stay in the app's Tasks view. They are still stamped above, so one that
   // gets a date later keeps when it was first seen.
   const rows = open.map((t, i): WidgetTodayTask => {
     const ticked = input.ticked(t)
@@ -623,7 +653,7 @@ export function todayRowsForVault<T extends TodayTaskSource>(
       vaultName: input.vaultName,
       noteTitle: t.noteTitle,
       content: displayContent(t.content),
-      due: widgetTaskDay(t, todayIso),
+      due: widgetTaskDay(t, todayIso, { dailyNotes: input.dailyNotes, noteCreatedAt: created.get(t.sourcePath) }),
       inProgress: t.inProgress,
       priority: t.priority ?? null,
       createdAt: stamps.created[i]!,

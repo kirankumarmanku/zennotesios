@@ -230,8 +230,9 @@ test('todayRowsForVault builds rows with due days, stamps and ticks', () => {
   })
   assert.equal(out.changed, true)
   assert.equal(out.entry.at, 9_000)
-  // The daily note's task has no due date of its own, so it stays off.
+  // The daily note's undated task takes the note's date (Kiran, 2026-12-19).
   assert.deepEqual(out.rows.map((r) => [r.id, r.due, r.createdAt, r.content, r.toggled]), [
+    ['inbox/2026-11-27.md#0', '2026-11-27', 703, 'Daily one', '- [x] Daily one'],
     ['inbox/a.md#0', '2026-11-30', new Date(2026, 10, 20).getTime(), 'Call', '- [x] Call created:2026-11-20']
   ])
   const again = todayRowsForVault({ ...{
@@ -244,13 +245,15 @@ test('todayRowsForVault builds rows with due days, stamps and ticks', () => {
   assert.deepEqual(again.rows.map((r) => r.id), ['inbox/a.md#0'])
 })
 
-test("todayRowsForVault lists only tasks with their own due date, not a daily note's, but stamps them all", () => {
+test("todayRowsForVault lists dated tasks and daily-note and Quick Note tasks, but stamps them all (Kiran, 2026-12-19)", () => {
+  const made = new Date(2026, 11, 18, 21, 30).getTime()
   const tasks = [
     task({ id: 'inbox/b.md#0', sourcePath: 'inbox/a.md', taskIndex: 2, lineNumber: 2, rawText: '- [ ] Water the plants', content: 'Water the plants', due: '2026-12-08', dueInferred: true }),
     task({ id: 'inbox/2026-12-08.md#0', sourcePath: 'inbox/2026-12-08.md', noteTitle: '2026-12-08', rawText: '- [ ] Call Sam', content: 'Call Sam' }),
     task({ id: 'inbox/a.md#0', rawText: '- [ ] Fix the bike', content: 'Fix the bike' }),
     task({ id: 'inbox/a.md#1', taskIndex: 1, lineNumber: 1, rawText: '- [ ] Pay rent due:2026-12-10', content: 'Pay rent', due: '2026-12-10' }),
-    task({ id: 'inbox/Ideas.md#0', sourcePath: 'inbox/Ideas.md', noteTitle: 'Ideas', rawText: '- [ ] Read the lease', content: 'Read the lease' })
+    task({ id: 'inbox/Ideas.md#0', sourcePath: 'inbox/Ideas.md', noteTitle: 'Ideas', rawText: '- [ ] Read the lease', content: 'Read the lease' }),
+    task({ id: 'quick/Buy milk.md#0', sourcePath: 'quick/Buy milk.md', noteTitle: 'Buy milk', noteFolder: 'quick', rawText: '- [ ] Buy milk', content: 'Buy milk' })
   ]
   const out = todayRowsForVault({
     vaultKey: 'zn://vaults/Home',
@@ -259,18 +262,25 @@ test("todayRowsForVault lists only tasks with their own due date, not a daily no
     notes: [
       { path: 'inbox/a.md', createdAt: 500 },
       { path: 'inbox/2026-12-08.md', createdAt: 700 },
-      { path: 'inbox/Ideas.md', createdAt: 800 }
+      { path: 'inbox/Ideas.md', createdAt: 800 },
+      { path: 'quick/Buy milk.md', createdAt: made }
     ],
-    dailyNotes: { enabled: true },
+    // The switch is off; the widget dates a daily note's tasks all the same.
+    dailyNotes: { enabled: true, tasksDueOnNoteDate: false },
     showArchived: false,
     ledger: undefined,
     now: 9_000,
     ticked: (t) => t.rawText.replace('[ ]', '[x]')
   })
-  assert.deepEqual(out.rows.map((r) => [r.content, r.due]), [['Pay rent', '2026-12-10']])
+  assert.deepEqual(out.rows.map((r) => [r.content, r.due]), [
+    ['Water the plants', '2026-12-08'],
+    ['Call Sam', '2026-12-08'],
+    ['Pay rent', '2026-12-10'],
+    ['Buy milk', '2026-12-18']
+  ])
   // The rest are still in the ledger, so a date added later keeps when the
   // phone first saw them.
-  assert.equal(Object.keys(out.entry.seen).length, 5)
+  assert.equal(Object.keys(out.entry.seen).length, 6)
 })
 
 function row(over: Partial<WidgetTodayTask>): WidgetTodayTask {
@@ -380,15 +390,24 @@ test('composeToday drops undated rows a share saved by an older build still hold
   assert.equal(block.taskCount, 1)
 })
 
-test('widgetTaskDay: only a due date of its own, placed where Home places it', () => {
-  const today = '2026-12-09'
+test("widgetTaskDay: a due date of its own, else the daily note's or Quick Note's date, placed where Home places it", () => {
+  const today = '2026-12-10'
+  const ctx = { dailyNotes: { enabled: true } }
   assert.equal(widgetTaskDay(task({ due: '2026-12-12' }), today), '2026-12-12')
-  // A daily note's date (core marks it inferred), no date, a planned day alone.
+  // A daily note's date, read by core (inferred) or from the title here.
+  assert.equal(widgetTaskDay(task({ due: '2026-12-07', dueInferred: true }), today), '2026-12-07')
+  assert.equal(widgetTaskDay(task({ sourcePath: 'inbox/2026-12-07.md', noteTitle: '2026-12-07' }), today, ctx), '2026-12-07')
   assert.equal(widgetTaskDay(task({ sourcePath: 'inbox/2026-12-07.md', noteTitle: '2026-12-07' }), today), null)
-  assert.equal(widgetTaskDay(task({ due: '2026-12-07', dueInferred: true }), today), null)
-  assert.equal(widgetTaskDay(task(), today), null)
-  assert.equal(widgetTaskDay(task({ fields: { scheduled: '2026-12-11' } }), today), null)
-  // A dated task planned for an earlier day sits on that day, as in Home.
+  // A Quick Note's day: a date in its title, else when it was made.
+  const made = new Date(2026, 11, 9, 23, 0).getTime()
+  const quick = { noteFolder: 'quick', sourcePath: 'quick/x.md' }
+  assert.equal(widgetTaskDay(task({ ...quick, noteTitle: 'Buy milk' }), today, { ...ctx, noteCreatedAt: made }), '2026-12-09')
+  assert.equal(widgetTaskDay(task({ ...quick, noteTitle: 'Quick capture 2026-12-01 0930' }), today, { ...ctx, noteCreatedAt: made }), '2026-12-01')
+  assert.equal(widgetTaskDay(task({ ...quick, noteTitle: 'Buy milk', forwarded: true }), today, { ...ctx, noteCreatedAt: made }), null)
+  // No date in any other note, and a planned day alone, stay off.
+  assert.equal(widgetTaskDay(task(), today, ctx), null)
+  assert.equal(widgetTaskDay(task({ fields: { scheduled: '2026-12-11' } }), today, ctx), null)
+  // A planned day places a dated task, as Home does.
   assert.equal(widgetTaskDay(task({ due: '2026-12-20', fields: { scheduled: '2026-12-11' } }), today), '2026-12-11')
 })
 
