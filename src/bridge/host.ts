@@ -110,6 +110,10 @@ const shell: HostShell = {
     }
   },
   remoteConnectionHint: () => localNetworkConnectionHint(),
+  // Google Drive sync: without a client id in the build, Settings says it
+  // is not set up. Google sends the person back by the id's reversed form,
+  // which scripts/testflight.sh adds to Info.plist's URL schemes.
+  googleDriveClientId: import.meta.env.VITE_ZOTLY_GOOGLE_IOS_CLIENT_ID?.trim() || null,
   cloud: {
     platform: 'ios',
     deviceName: 'ZenNotes iPhone',

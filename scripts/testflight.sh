@@ -58,6 +58,25 @@ if [ "${ZOTLY_SKIP_WEB:-0}" != "1" ]; then
 	done
 fi
 
+# Google Drive sync: Google sends the person back to the app by the iOS client's reversed
+# id, so it has to be one of the app's URL schemes. Added for this build only.
+PLIST="$ROOT/ios/App/App/Info.plist"
+if [ -n "${VITE_ZOTLY_GOOGLE_IOS_CLIENT_ID:-}" ]; then
+	REVERSED="com.googleusercontent.apps.${VITE_ZOTLY_GOOGLE_IOS_CLIENT_ID%.apps.googleusercontent.com}"
+	cp "$PLIST" "$BUILD_DIR/Info.plist.orig"
+	trap 'cp "$BUILD_DIR/Info.plist.orig" "$PLIST"' EXIT
+	COUNT="$(/usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes" "$PLIST" | grep -c "CFBundleURLName" || true)"
+	/usr/libexec/PlistBuddy \
+		-c "Add :CFBundleURLTypes:${COUNT} dict" \
+		-c "Add :CFBundleURLTypes:${COUNT}:CFBundleURLName string com.googleusercontent.oauth" \
+		-c "Add :CFBundleURLTypes:${COUNT}:CFBundleURLSchemes array" \
+		-c "Add :CFBundleURLTypes:${COUNT}:CFBundleURLSchemes:0 string ${REVERSED}" \
+		"$PLIST"
+	echo "==> Google Drive sync: added the URL scheme ${REVERSED}"
+else
+	echo "==> Google Drive sync: no VITE_ZOTLY_GOOGLE_IOS_CLIENT_ID, so the build shows it as not set up"
+fi
+
 echo "==> Archiving (Release)…"
 # The Release configs name their App Store profile explicitly (project.pbxproj), so this signs
 # with the distribution certificate and keeps the App Group entitlement without an Apple ID.

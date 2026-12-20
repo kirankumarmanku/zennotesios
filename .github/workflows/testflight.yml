@@ -147,6 +147,8 @@ jobs:
         env:
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          # Google Drive sync's iOS OAuth client (zennotes docs/how-to/zotly-google-drive-sync.md).
+          VITE_ZOTLY_GOOGLE_IOS_CLIENT_ID: ${{ vars.ZOTLY_GOOGLE_IOS_CLIENT_ID }}
         run: |
           BUILD_NUMBER="$((1000 + GITHUB_RUN_NUMBER))"
           echo "build=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"

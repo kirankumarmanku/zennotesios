@@ -35,6 +35,7 @@ import { installBoardCardReturn } from './ui-mobile/board-card-return'
 import { installFieldKeyboardReveal } from './ui-mobile/field-keyboard-reveal'
 import { isPhoneDevice, watchPhoneClass } from './viewport'
 import { waitAtBoot } from './boot-wait'
+import { startMobileGoogleDriveSignInListener } from '@zennotes/portable-vault/google-drive-sync'
 import './ui-mobile/mobile.css'
 
 function wireKeyboard(): void {
@@ -123,6 +124,9 @@ async function boot(): Promise<void> {
   // the bridge app-core talks to is installed right after, as before.
   installMobileHost()
   await waitAtBoot('Cloud sign-in links', configureMobileCloudAuth(appVersion))
+  // Google Drive sync's sign-in comes back as a link too, maybe while the
+  // app was closed.
+  startMobileGoogleDriveSignInListener()
   installMobileBridge()
   installBackgroundSync(mobileBackgroundSyncHost)
   // FIRST store subscriber, ahead of everything React mounts: the guard
