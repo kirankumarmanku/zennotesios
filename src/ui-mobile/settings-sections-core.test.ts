@@ -35,6 +35,10 @@ function settingTitle(id: string): string | null {
   const match = modal.match(new RegExp(`id: "${id}",\\s*\\n\\s*title: ([^\\n]+)`))
   if (!match) return null
   const title = match[1]!.trim().replace(/,$/, '')
+  // The phone's own label: core writes it first when it tests for "not
+  // desktop" (core 2.101's Minimal layout gave the desktop two labels).
+  const phoneFirst = title.match(/^appInfo\.runtime !== "desktop" \? "([^"]+)"/)
+  if (phoneFirst) return phoneFirst[1]!
   const runtime = title.match(/\? "[^"]+" : "([^"]+)"$/)
   return runtime ? runtime[1]! : JSON.parse(title)
 }
