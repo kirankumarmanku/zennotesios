@@ -165,12 +165,23 @@ export interface TaskDayContext {
   noteCreatedAt?: number
 }
 
-/** The day a Quick Note was made, as core's home-today.ts quickNoteDay reads
- *  it: a date in its title, else the file's creation time. */
+/** The day a Quick Note was made, or a meeting note's meeting is on, as
+ *  core's home-today.ts quickNoteDay reads it: a date in its title (a meeting
+ *  note is named "2026-11-25 1500 Design review"), else the file's creation
+ *  time. */
 export function quickNoteDay(title: string, createdAt: number | undefined): string | null {
   const m = title.match(/\b\d{4}-\d{2}-\d{2}\b/u)
   if (m && isIsoDate(m[0])) return m[0]
   return createdAt && Number.isFinite(createdAt) && createdAt > 0 ? isoDay(createdAt) : null
+}
+
+/** A meeting note: in Inbox/Meetings or a folder inside it, where Create
+ *  note on a calendar meeting puts it (core's meetings-list.ts). The first
+ *  directory is the notes area's own, unless the area is the vault root. */
+export function inMeetingsFolder(t: Pick<TodayTaskSource, 'noteFolder' | 'sourcePath'>): boolean {
+  if (t.noteFolder !== 'inbox') return false
+  const dirs = t.sourcePath.split('/').slice(0, -1)
+  return dirs[0] === 'Meetings' || dirs[1] === 'Meetings'
 }
 
 /**
@@ -178,8 +189,9 @@ export function quickNoteDay(title: string, createdAt: number | undefined): stri
  * homeDatedTasks, then `taskDay`), Kiran's "effective date" (2026-12-19):
  * its own due date wins; an undated task in a daily note takes the note's
  * date, whether or not the vault's "Tasks are due on the note's date" switch
- * is on; an undated task in a Quick Note takes the day the note was made.
- * Null for an undated task in any other note: it stays off the widget.
+ * is on; an undated task in a Quick Note takes the day the note was made,
+ * and one in a meeting note the meeting's day (Kiran, 2026-12-23). Null for
+ * an undated task in any other note: it stays off the widget.
  */
 export function widgetTaskDay(t: TodayTaskSource, todayIso: string, ctx?: TaskDayContext): string | null {
   let due = t.due
@@ -188,7 +200,8 @@ export function widgetTaskDay(t: TodayTaskSource, todayIso: string, ctx?: TaskDa
     const daily = ctx?.dailyNotes?.enabled
       ? dailyNoteDue(t.noteTitle, t.noteFolder, { ...ctx.dailyNotes, tasksDueOnNoteDate: true })
       : null
-    const made = daily ?? (t.noteFolder === 'quick' ? quickNoteDay(t.noteTitle, ctx?.noteCreatedAt) : null)
+    const made =
+      daily ?? (t.noteFolder === 'quick' || inMeetingsFolder(t) ? quickNoteDay(t.noteTitle, ctx?.noteCreatedAt) : null)
     if (made) {
       due = made
       inferred = true

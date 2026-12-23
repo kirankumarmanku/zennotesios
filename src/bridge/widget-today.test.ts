@@ -404,6 +404,12 @@ test("widgetTaskDay: a due date of its own, else the daily note's or Quick Note'
   assert.equal(widgetTaskDay(task({ ...quick, noteTitle: 'Buy milk' }), today, { ...ctx, noteCreatedAt: made }), '2026-12-09')
   assert.equal(widgetTaskDay(task({ ...quick, noteTitle: 'Quick capture 2026-12-01 0930' }), today, { ...ctx, noteCreatedAt: made }), '2026-12-01')
   assert.equal(widgetTaskDay(task({ ...quick, noteTitle: 'Buy milk', forwarded: true }), today, { ...ctx, noteCreatedAt: made }), null)
+  // A meeting note's meeting day, from its name, else when it was made.
+  const meeting = { sourcePath: 'inbox/Meetings/2026-12-17 1500 Design review.md', noteTitle: '2026-12-17 1500 Design review' }
+  assert.equal(widgetTaskDay(task(meeting), today, { ...ctx, noteCreatedAt: made }), '2026-12-17')
+  assert.equal(widgetTaskDay(task({ ...meeting, due: '2026-12-31' }), today, ctx), '2026-12-31')
+  assert.equal(widgetTaskDay(task({ sourcePath: 'inbox/Meetings/Q1/Retro.md', noteTitle: 'Retro' }), today, { ...ctx, noteCreatedAt: made }), '2026-12-09')
+  assert.equal(widgetTaskDay(task({ sourcePath: 'inbox/Other/2026-12-02 0900 Call.md', noteTitle: '2026-12-02 0900 Call' }), today, { ...ctx, noteCreatedAt: made }), null)
   // No date in any other note, and a planned day alone, stay off.
   assert.equal(widgetTaskDay(task(), today, ctx), null)
   assert.equal(widgetTaskDay(task({ fields: { scheduled: '2026-12-11' } }), today, ctx), null)
