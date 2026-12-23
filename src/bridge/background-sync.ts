@@ -114,6 +114,39 @@ export function returnToApp(): void {
   resumeMobileCloudRequests()
 }
 
+/**
+ * One sync of the open vault for a background refresh (background-refresh.ts):
+ * iOS woke the app, maybe with the page just booted for it, so the app's
+ * on-screen state is taken from the wake rather than from appStateChange.
+ * Leaving stopped the Cloud requests; they open for this run and stop again
+ * after it while the app is still away. Resolves true when a sync ran to the
+ * end, false when the vault does not sync or the setting is off.
+ */
+export async function syncForBackgroundRefresh(appActive: boolean): Promise<boolean> {
+  if (!appActive) active = false
+  const current = host
+  if (!current || !backgroundSyncEnabled()) return false
+  let synced = false
+  await holdRequests(async () => {
+    resumeMobileCloudRequests()
+    try {
+      if (!(await current.ready())) return
+      await syncPasses(current)
+      synced = true
+    } catch (error) {
+      // Cut short or failed: the next wake or the next open syncs again.
+      console.warn('Background refresh sync did not finish', error)
+    }
+  })
+  return synced
+}
+
+/** iOS ended a background refresh's time: stop as leaving does, unless the
+ *  app is on screen. */
+export function stopBackgroundRequestsIfAway(): void {
+  if (!active) stopMobileCloudRequests()
+}
+
 /** Settles once the final sync started by leaving has ended (tests). */
 export function backgroundSyncSettled(): Promise<void> {
   return leaving ?? Promise.resolve()

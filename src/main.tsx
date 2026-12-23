@@ -19,13 +19,16 @@ import {
   loadNativeAppVersion,
   bootVault,
   importPendingShares,
+  isMobileNoteIndexReady,
   mobileBackgroundSyncHost
 } from './bridge/mobile-bridge'
-import { installBackgroundSync } from './bridge/background-sync'
+import { getShellSnapshot } from '@zennotes/app-core/shell'
+import { installBackgroundSync, stopBackgroundRequestsIfAway, syncForBackgroundRefresh } from './bridge/background-sync'
+import { installBackgroundRefresh } from './bridge/background-refresh'
 import { syncKeyboardBackdrop, watchThemeBackdrop } from './bridge/keyboard-backdrop'
 import { configureMobileCloudAuth } from '@zennotes/portable-vault/cloud-auth'
 import { maybeRunFirstRunOnboarding } from './ui-mobile/Onboarding'
-import { installWidgetPublisher } from './bridge/widgets'
+import { applyWidgetActionsNow, installWidgetPublisher, publishWidgetsNow } from './bridge/widgets'
 import { installDeepLinks } from './ui-mobile/deep-links'
 import { mountMobileShell } from './ui-mobile/MobileShell'
 import { installHomeGuard } from './ui-mobile/nav'
@@ -154,6 +157,18 @@ async function boot(): Promise<void> {
   // links they open the app with (both wait for the workspace themselves).
   installWidgetPublisher()
   installDeepLinks()
+  // Background App Refresh: iOS's wakes sync the vault and republish the
+  // widgets while the app is away (held natively until this listens).
+  installBackgroundRefresh({
+    vaultReady: () => {
+      const shell = getShellSnapshot()
+      return Boolean(shell.vault && shell.workspaceRestored && isMobileNoteIndexReady())
+    },
+    applyWidgetActions: applyWidgetActionsNow,
+    sync: syncForBackgroundRefresh,
+    publishWidgets: publishWidgetsNow,
+    stopIfAway: stopBackgroundRequestsIfAway
+  })
 }
 
 void boot().catch((err) => {

@@ -217,3 +217,48 @@ it('finishes an S3 sync on leaving too, not only a Cloud one', async () => {
   assert.match(core, /export const openVaultBackgroundSyncHost/)
   assert.match(core, /export const s3BackgroundSyncHost/)
 })
+
+it('a background refresh opens requests for its sync and stops them again while the app is away', async () => {
+  store.clear()
+  const harness = await load()
+  harness.api.installBackgroundSync(host(harness))
+  assert.equal(await harness.api.syncForBackgroundRefresh(false), true)
+  // No grace period of its own: the refresh is iOS's own background time.
+  assert.deepEqual(harness.calls, ['resume', 'ready', 'sync', 'stop'])
+})
+
+it('a background refresh leaves requests open when the app is on screen', async () => {
+  store.clear()
+  const harness = await load()
+  harness.api.installBackgroundSync(host(harness))
+  assert.equal(await harness.api.syncForBackgroundRefresh(true), true)
+  assert.deepEqual(harness.calls, ['resume', 'ready', 'sync'])
+})
+
+it('a background refresh syncs nothing when the setting is off or the vault does not sync', async () => {
+  store.clear()
+  store.set('zn:background-sync', 'off')
+  const off = await load()
+  off.api.installBackgroundSync(host(off))
+  assert.equal(await off.api.syncForBackgroundRefresh(false), false)
+  assert.deepEqual(off.calls, [])
+  store.clear()
+  const unlinked = await load()
+  unlinked.api.installBackgroundSync(host(unlinked, { ready: false }))
+  assert.equal(await unlinked.api.syncForBackgroundRefresh(false), false)
+  assert.deepEqual(unlinked.calls, ['resume', 'ready', 'stop'])
+})
+
+it('a background refresh cut short by iOS reports no sync and stops requests', async () => {
+  store.clear()
+  const harness = await load()
+  harness.api.installBackgroundSync(host(harness, {
+    sync: async () => {
+      harness.calls.push('sync')
+      harness.api.stopBackgroundRequestsIfAway()
+      throw new DOMException('The operation was aborted.', 'AbortError')
+    }
+  }))
+  assert.equal(await harness.api.syncForBackgroundRefresh(false), false)
+  assert.deepEqual(harness.calls, ['resume', 'ready', 'sync', 'stop', 'stop'])
+})

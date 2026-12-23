@@ -647,6 +647,38 @@ function reconcileTasks(state: StoreState, prev: StoreState | null, tasks: Tasks
   for (const path of changed) void refreshTasks(path)
 }
 
+/** A background refresh's first step (background-refresh.ts): apply the
+ *  widgets' logged task taps now, so a task ticked on the Home Screen is
+ *  written to its note before the sync sends the vault. */
+export async function applyWidgetActionsNow(): Promise<void> {
+  actionsWanted = true
+  actionsRetries = 0
+  await applyWidgetActions()
+}
+
+/** How long a background refresh waits for core's task rescan after the
+ *  sync before it publishes what it has. */
+const REFRESH_TASKS_WAIT_MS = 6000
+/** The sync's last write reaches the note index a moment after it resolves. */
+const REFRESH_SETTLE_MS = 600
+
+/** A background refresh's last step: read the other vaults again, let the
+ *  open vault's task rescan finish (bounded), then publish at once rather
+ *  than after the usual coalescing interval, and settle once the snapshot
+ *  is written. */
+export async function publishWidgetsNow(): Promise<void> {
+  refreshSides(true)
+  await new Promise((resolve) => window.setTimeout(resolve, REFRESH_SETTLE_MS))
+  const deadline = Date.now() + REFRESH_TASKS_WAIT_MS
+  while (getTasksSnapshot().loading && Date.now() < deadline) {
+    await new Promise((resolve) => window.setTimeout(resolve, 200))
+  }
+  window.clearTimeout(timer)
+  timer = 0
+  publishNow()
+  while (inFlight) await inFlight.catch(() => {})
+}
+
 /** Start publishing; returns the teardown (tests / hot paths — the shell
  *  itself never stops). No-op off the native platform. */
 export function installWidgetPublisher(): () => void {

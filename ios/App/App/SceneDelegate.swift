@@ -4,9 +4,9 @@ import UIKit
 /// Scene-based life cycle (Info.plist `UIApplicationSceneManifest`). iOS 27
 /// refuses to launch apps built with its SDK that still run the classic
 /// UIApplicationDelegate-only life cycle (#26), so this is the launch path
-/// now. The manifest names Main.storyboard, so UIKit builds the window and
-/// its ZNViewController before `scene(_:willConnectTo:options:)`; the only
-/// job left here is URL delivery, which UIKit routes to the scene instead of
+/// now. `scene(_:willConnectTo:options:)` builds the window around the
+/// process's one ZNViewController (BridgeHost); the other job here is URL
+/// delivery, which UIKit routes to the scene instead of
 /// `application(_:open:options:)` — Capacitor 7 has no scene proxy of its
 /// own, so every URL is fed to `ApplicationDelegateProxy`, the same call the
 /// old AppDelegate made, and `@capacitor/app` sees nothing new.
@@ -16,6 +16,18 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var pendingLaunchObserver: NSObjectProtocol?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        // The window is built here, not from a storyboard in the manifest:
+        // a background refresh may already have started the page with no
+        // scene (BridgeHost), and the window has to show that one rather
+        // than boot a second.
+        if let windowScene = scene as? UIWindowScene {
+            let window = UIWindow(windowScene: windowScene)
+            window.rootViewController = BridgeHost.controller()
+            self.window = window
+        }
+        // Shown last, once a cold-launch URL's observer below is in place.
+        defer { window?.makeKeyAndVisible() }
+
         let urlContexts = connectionOptions.urlContexts
         let userActivities = connectionOptions.userActivities
         let shortcutLink = connectionOptions.shortcutItem.flatMap(Self.link(for:))
@@ -41,6 +53,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 self.scene(scene, continue: activity)
             }
         }
+    }
+
+    /// Leaving the screen asks iOS for the next background refresh.
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        BackgroundRefresh.schedule()
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {

@@ -13,6 +13,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // run here, after launch, and hand their link to the same delivery
         // a widget's URL open takes.
         ZenAppRoute.open = { url in SceneDelegate.deliver(url) }
+        // Has to be registered before launch ends, a background launch included.
+        BackgroundRefresh.register()
         return true
     }
 

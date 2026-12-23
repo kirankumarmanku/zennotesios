@@ -3,8 +3,8 @@ import UIKit
 
 /// App-local plugins have to be registered by hand (packaged plugins are
 /// auto-discovered; in-app ones are not). Main.storyboard points its bridge
-/// view controller at this subclass; the scene manifest names that
-/// storyboard, so UIKit instantiates it as the scene's root.
+/// view controller at this subclass; BridgeHost instantiates it from there,
+/// once per process, for the scene's window or for a background refresh.
 class ZNViewController: CAPBridgeViewController {
     /// Posted from `viewDidAppear`, i.e. once the bridge and every plugin
     /// exist. SceneDelegate holds cold-launch URLs until the first one.
@@ -20,6 +20,7 @@ class ZNViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(BackgroundSyncPlugin())
         bridge?.registerPluginInstance(DeviceCalendarsPlugin())
         bridge?.registerPluginInstance(KeepAwakePlugin())
+        bridge?.registerPluginInstance(BackgroundRefreshPlugin())
         hideScrollEdgeEffects()
     }
 
