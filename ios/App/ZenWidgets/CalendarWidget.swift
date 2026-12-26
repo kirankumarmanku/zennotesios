@@ -554,17 +554,22 @@ struct CalendarWidgetView: View {
             checkbox(task, checked: checked, p)
             Link(destination: ZenLinks.task(id: task.id, path: task.path)) {
                 HStack(spacing: 4) {
+                    // The task takes the room it needs first and the note's
+                    // name gets what is left: a long meeting name beside it
+                    // crowded the task out of the row (Kiran, 2026-12-26).
                     Text(task.content)
                         .font(.system(size: large ? 12 : 13))
                         .foregroundColor(checked ? p.muted : p.fg)
                         .strikethrough(checked, color: p.muted)
                         .lineLimit(1)
+                        .layoutPriority(1)
                     Spacer(minLength: 4)
                     if task.inDailyNote != true {
                         Text(task.noteTitle)
                             .font(.system(size: large ? 10 : 11))
                             .foregroundColor(p.muted)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                 }
             }
