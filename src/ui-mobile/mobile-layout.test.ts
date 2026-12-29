@@ -192,6 +192,8 @@ test('the Cloud footer shows while a sign-in is connecting, so its Cancel can be
   const hooks: string[] = []
   css.walkRules((rule) => {
     if (rule.selector.includes('--zn-cloud-footer-height') || !rule.selector.includes('data-cloud-sync-review')) return
+    // Zotly's rule for the row that S3 and Drive keep: it hides Cloud's part of it.
+    if (rule.selector.endsWith('div:has(> [data-cloud-sync-status])')) return
     hooks.push(rule.selector)
   })
   assert.equal(hooks.length, 2, 'the footer height rule and the row rule')
@@ -199,6 +201,29 @@ test('the Cloud footer shows while a sign-in is connecting, so its Cancel can be
     assert.match(selector, /\[data-cloud-sync-phase='connecting'\]/)
     assert.match(selector, /\[data-cloud-sync-phase='attention'\]/)
   }
+})
+
+// Kiran asked for S3 and Drive's status on the bottom edge while they are on.
+test('the bottom row stays while S3 or Drive sync is on, short, without Cloud, and yields to its taller row', () => {
+  const root = '.zn-mobile.zn-phone:has([data-sync-target-status])'
+  assert.equal(declaration(root, '--zn-cloud-footer-height'), '32px')
+  const row = '.zn-mobile.zn-phone:not(.zn-kb-open) div.h-8.shrink-0.justify-between.text-xs:has([data-sync-target-status])'
+  assert.equal(declaration(row, 'display'), 'flex')
+  assert.equal(declaration(row, 'padding-bottom'), 'var(--zn-sync-row-clearance)')
+  // Same weight as Cloud's rules, so the order in the file decides: Cloud's 44px last.
+  const heights: string[] = []
+  let cloudHidden = false
+  css.walkRules((rule) => {
+    rule.walkDecls('--zn-cloud-footer-height', (decl) => { heights.push(decl.value) })
+    if (rule.selector.endsWith('div:has(> [data-cloud-sync-status])')) {
+      cloudHidden = rule.selector.includes(':not(:has(') && rule.selector.includes("[data-cloud-sync-phase='attention']")
+    }
+  })
+  assert.deepEqual(heights, ['32px', '44px'])
+  assert.ok(cloudHidden, "Cloud's offer stays off the phone's row until it needs the user")
+  const core = readFileSync(new URL('../../node_modules/@zennotes/app-core/dist/components/SyncTargetStatus.js', import.meta.url), 'utf8')
+  assert.match(core, /"data-sync-target-status": target/)
+  assert.match(core, /"data-sync-targets": true/)
 })
 
 test('a Settings page scrolls to the screen edge on a phone, and its end clears the bar there', () => {

@@ -822,7 +822,65 @@
   display: none;
 }
 
-/* ...except while Cloud needs the user. Its "1 file needs review · Review
+/* ...except while S3 or Google Drive sync is on for the vault: their entries
+   (core's data-sync-target-status) stay on the bottom edge as one short row,
+   so the phone says whether the vault is up to date. It sits against the home
+   indicator, and each entry's tap reaches down into that zone. The circle and
+   the toasts lift by the same --zn-cloud-footer-height as for Cloud's row
+   below, whose taller rule comes later and wins while Cloud needs the user. */
+.zn-mobile.zn-phone:has([data-sync-target-status]) {
+  --zn-cloud-footer-height: 32px;
+  --zn-sync-row-clearance: max(0.25rem, env(safe-area-inset-bottom));
+}
+
+.zn-mobile.zn-phone:not(.zn-kb-open) div.h-8.shrink-0.justify-between.text-xs:has([data-sync-target-status]) {
+  display: flex;
+  height: calc(var(--zn-cloud-footer-height) + var(--zn-sync-row-clearance));
+  padding-bottom: var(--zn-sync-row-clearance);
+}
+
+.zn-mobile.zn-phone div.h-8.shrink-0.justify-between.text-xs:has([data-sync-target-status]) > [data-hovered-link] {
+  display: none;
+}
+
+.zn-mobile.zn-phone div:has(> [data-sync-targets]) {
+  align-self: stretch;
+}
+
+/* Side by side from the left. The times go first when there is no room (core),
+   and with very large text the row slides sideways rather than cut a word. */
+.zn-mobile.zn-phone [data-sync-targets] {
+  align-self: stretch;
+  gap: 0.25rem;
+  margin-bottom: calc(-1 * var(--zn-sync-row-clearance));
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.zn-mobile.zn-phone [data-sync-target-status] {
+  align-self: stretch;
+  padding-top: 0;
+  padding-bottom: var(--zn-sync-row-clearance);
+  background: none;
+}
+
+.zn-mobile.zn-phone [data-sync-target-status]:active {
+  opacity: 0.6;
+}
+
+/* Cloud keeps to its own rule: beside these two it shows only while it needs
+   the user, not its "ZenNotes Cloud · Connect". */
+.zn-mobile.zn-phone:not(:has(
+    [data-cloud-sync-phase='attention'],
+    [data-cloud-sync-phase='error'],
+    [data-cloud-sync-phase='connecting'],
+    [data-cloud-sync-review]
+  )) div:has(> [data-cloud-sync-status]) {
+  display: none;
+}
+
+/* ...and while Cloud needs the user. Its "1 file needs review · Review
    now" was the only sign that sync had paused a note, and hiding it left a
    paused note with nothing on the phone to say so. The bar comes back as one
    44px row in an attention or error phase, and for as long as a decision
