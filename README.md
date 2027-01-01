@@ -11,8 +11,8 @@ archives are vendored under `vendor/zennotes/` with their source identity and
 checksums (`manifest.json`), and `package-lock.json` pins the complete install.
 A clean checkout installs them with `npm ci`, without a source clone or sibling
 repository. The vendored set is the core release
-[core-2.103.1-core.ha6fa37df2e371467](https://github.com/ZenNotes/zennotes/releases/tag/core-2.103.1-core.ha6fa37df2e371467)
-(desktop commit `2e33d76a`, clean tree).
+[core-2.105.0-core.he2b30ff94e1784d1](https://github.com/ZenNotes/zennotes/releases/tag/core-2.105.0-core.he2b30ff94e1784d1)
+(desktop commit `ba20a7db`, clean tree).
 
 `npm run boundaries:check` verifies the pins, installed versions, singleton
 React/CodeMirror peers, and public export usage. `npm run core:adopt -- <core-tag>`
